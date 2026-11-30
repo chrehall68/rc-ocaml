@@ -89,11 +89,35 @@ main = hspec $ describe "generateJasmin" $ do
     withCode generated $ \code ->
       code `shouldContain` "  anewarray java/lang/Object\n  astore 1\n  aload 1\n"
 
-generateExpressions :: [TExpr Type] -> Either String String
+  it "emits a class for each function, along with their base class" $ do
+    let generated = compile "let f x = x + 1;; let g = fun y -> y;; let z = g (f 2)"
+    fmap (map fst) generated `shouldBe` Right ["Program", "AbstractClosure$", "Program$0", "Program$1"]
+    withCode generated $ \code -> do
+      code `shouldContain` ".class public Program$0\n.super AbstractClosure$\n"
+      code `shouldContain` "  invokevirtual AbstractClosure$/apply(Ljava/lang/Object;)Ljava/lang/Object;\n"
+
+  it "boxes arguments and results at apply calls" $
+    withCode (compile "let f x = x + 1;; let y = f 2") $ \code -> do
+      code `shouldContain` "  aload 1\n  checkcast java/lang/Long\n  invokevirtual java/lang/Long/longValue()J\n  lstore 2\n"
+      code `shouldContain` "  ldc2_w 2\n  invokestatic java/lang/Long/valueOf(J)Ljava/lang/Long;\n  invokevirtual"
+
+  it "rejects functions that capture variables" $
+    compile "let a = 1;; let f x = x + a" `shouldSatisfy` either (isInfixOf "capturing variables") (const False)
+
+compile :: String -> Either String [(String, String)]
+compile source =
+  alexScanTokens source
+    >>= parse
+    >>= lowerAndInfer
+    >>= checkExhaustiveness
+    >>= generateJasmin "Program"
+
+generateExpressions :: [TExpr Type] -> Either String [(String, String)]
 generateExpressions = generateJasmin "Program" . ExhaustiveTProgram . TProgram . map TDefinitionExpr
 
-withCode :: Either String String -> (String -> Expectation) -> Expectation
-withCode result check = either expectationFailure check result
+-- checks the code of every generated class together
+withCode :: Either String [(String, String)] -> (String -> Expectation) -> Expectation
+withCode result check = either expectationFailure (check . concatMap snd) result
 
 integer :: Integer -> TExpr Type
 integer n = TEConstant TInt (TConstInt (IntLiteral n Unspecified))

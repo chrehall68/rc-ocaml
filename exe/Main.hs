@@ -1,16 +1,22 @@
 module Main (main) where
 
 import Backend.Jasmin (generateJasmin)
+import Control.Monad (forM)
 import Data.Char (toUpper)
 import Frontend.Lexer (alexScanTokens)
 import Frontend.Parser (parse)
 import Intermediate.MatchChecker (checkExhaustiveness)
 import Intermediate.TypeAnnotator (lowerAndInfer)
+import System.Directory (createDirectoryIfMissing)
 import System.Environment (getArgs, getProgName)
 import System.Exit (exitFailure, exitWith)
-import System.FilePath (takeBaseName)
+import System.FilePath (takeBaseName, (<.>), (</>))
 import System.IO (hPutStrLn, stderr)
 import System.Process (rawSystem)
+
+-- where the .j and .class files go
+outputDirectory :: FilePath
+outputDirectory = "out"
 
 failWith :: String -> IO a
 failWith msg = do
@@ -44,8 +50,12 @@ compileFile inputFile = do
   typedAst <- orExit $ lowerAndInfer ast
   -- print typedAst
   matchCheckedAst <- orExit $ checkExhaustiveness typedAst
-  jasminCode <- orExit $ generateJasmin outputName matchCheckedAst
-  writeFile "out.j" jasminCode
+  classes <- orExit $ generateJasmin outputName matchCheckedAst
+  createDirectoryIfMissing True outputDirectory
+  jasminFiles <- forM classes $ \(className, jasminCode) -> do
+    let path = outputDirectory </> className <.> "j"
+    writeFile path jasminCode
+    return path
   -- TODO: make sure we document that jasmin.jar and java need to be installed
-  code <- rawSystem "java" ["-jar", "jasmin.jar", "out.j"]
+  code <- rawSystem "java" (["-jar", "jasmin.jar", "-d", outputDirectory] ++ jasminFiles)
   exitWith code
