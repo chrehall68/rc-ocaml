@@ -4,6 +4,7 @@ import Backend.Jasmin.Builtin
 import Backend.Jasmin.Code
 import Backend.Jasmin.Emit
 import Backend.Jasmin.Function
+import Backend.Jasmin.Pattern
 import Control.Monad (foldM, unless, when)
 import Control.Monad.State.Strict (lift, runStateT)
 import Data.Char (isAsciiLower, isAsciiUpper, isDigit, ord)
@@ -76,7 +77,12 @@ emitBindings env False bindings =
         requireType ty (exprType rhs)
         rhsCode <- emitDiscarded env rhs
         pure (newEnv, code <> rhsCode)
-      _ -> reject "destructuring bindings"
+      _ -> do
+        requireType (patternType pat) (exprType rhs)
+        rhsCode <- emitExpr env rhs
+        boxCode <- box (exprType rhs)
+        (boundEnv, patternCode) <- bindPattern newEnv pat
+        pure (boundEnv, code <> rhsCode <> boxCode <> patternCode)
 
 emitRecursiveBindings :: Env -> [TLetBinding Captures] -> Emit (Env, Code)
 emitRecursiveBindings env bindings = do
@@ -106,19 +112,14 @@ emitClosure :: TExpr Captures -> Emit Closure
 emitClosure function = case function of
   -- labels only matter for matching up arguments, which has already happened
   TEFunction captures argument argLabel Nothing (TCase pat Nothing body :| [])
-    | not (isOptional argLabel),
-      Just name <- parameterName pat ->
-        emitFunction emitExpected captures name argument (exprType body) body
-  _ -> reject "function values with optional or pattern parameters"
+    | not (isOptional argLabel) -> do
+        requireType argument (patternType pat)
+        emitFunction emitExpected captures pat (exprType body) body
+  _ -> reject "function values with optional parameters or multiple cases"
   where
     isOptional argLabel = case argLabel of
       Optional _ -> True
       _ -> False
-    -- the name the parameter binds, if it binds one
-    parameterName pat = case pat of
-      TPVariable _ name -> Just (Just name)
-      TPConstant TConstUnit -> Just Nothing
-      _ -> Nothing
 
 emitDiscarded :: Env -> TExpr Captures -> Emit Code
 emitDiscarded env expression = do

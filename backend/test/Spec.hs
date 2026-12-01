@@ -51,7 +51,8 @@ main = hspec $ describe "generateJasmin" $ do
       code `shouldContain` "  ldc \"a\\u000a\\\"\\\\\\ud83d\\ude42\"\n"
 
   it "returns a diagnostic for an unsupported expression" $ do
-    let expression = TEFunction () TInt NoLabel Nothing (TCase (TPWildcard TInt) Nothing (integer 1) :| [])
+    let oneCase = TCase (TPWildcard TInt) Nothing (integer 1)
+        expression = TEFunction () TInt NoLabel Nothing (oneCase :| [oneCase])
     generateExpressions [expression] `shouldSatisfy` either (isInfixOf "function values") (const False)
 
   it "rejects invalid class names before rendering" $
@@ -191,7 +192,7 @@ main = hspec $ describe "generateJasmin" $ do
     compile "let f ~a ~b = a - b;; let x = f ~b:1 ~a:2" `shouldSatisfy` either (const False) (not . null)
 
   it "rejects optional parameters" $
-    compile "let f ?x () = 1" `shouldSatisfy` either (isInfixOf "optional or pattern") (const False)
+    compile "let f ?x () = 1" `shouldSatisfy` either (isInfixOf "optional parameters") (const False)
 
   it "gives no field to a captured unit" $
     withCode (compile "let u = ();; let f x = u") $ \code ->

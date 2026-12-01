@@ -12,6 +12,7 @@ where
 
 import Backend.Jasmin.Code
 import Backend.Jasmin.Emit
+import Backend.Jasmin.Pattern
 import Control.Monad (forM)
 import Control.Monad.State.Strict (get, lift, put)
 import Data.Char (isAsciiLower, isAsciiUpper, isDigit)
@@ -84,8 +85,8 @@ fieldReference className (Field fieldName fieldType) = className ++ "/" ++ field
   }
 -}
 
-emitFunction :: Compile -> Captures -> Maybe String -> Type -> Type -> TExpr Captures -> Emit Closure
-emitFunction compile captured name argument result body = do
+emitFunction :: Compile -> Captures -> TPattern -> Type -> TExpr Captures -> Emit Closure
+emitFunction compile captured parameter result body = do
   captures <- mapM (uncurry capture) (zip [0 ..] captured)
   outer <- get
   let className = programName outer ++ "$" ++ show (nextClosure outer)
@@ -103,18 +104,14 @@ emitFunction compile captured name argument result body = do
                   <> instruction (size - 1) ("getfield " ++ fieldReference className f)
                   <> access "store" (-1) local
     pure ((captureName, local), load)
-  local <- freshLocal argument
-  unboxCode <- unbox argument
   let capturedEnv = Map.fromList (map fst loaded)
-      -- a () parameter has no name to bind
-      bodyEnv = maybe capturedEnv (\parameterName -> Map.insert parameterName local capturedEnv) name
+  (bodyEnv, parameterCode) <- bindPattern capturedEnv parameter
   bodyCode <- compile bodyEnv result body
   boxCode <- box result
   let code =
         foldMap snd loaded
           <> instruction 1 "aload 1"
-          <> unboxCode
-          <> access "store" (-1) local
+          <> parameterCode
           <> bodyCode
           <> boxCode
   inner <- get -- gets inner scope since we just compiled bodyCode

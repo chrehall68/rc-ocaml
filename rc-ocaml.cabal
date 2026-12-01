@@ -109,6 +109,7 @@ library backend
     Backend.Jasmin.Code
     Backend.Jasmin.Emit
     Backend.Jasmin.Function
+    Backend.Jasmin.Pattern
   build-depends:
     base ^>=4.20.2.0,
     containers,

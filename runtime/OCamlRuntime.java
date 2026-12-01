@@ -121,7 +121,8 @@ public final class OCamlRuntime {
 
     // Comparisons for operands whose type isn't known when compiling. A value's
     // class says what it is: unit is null, int is a Long, float is a Double,
-    // arrays are Object[], and anything else is a function.
+    // arrays are Object[], tuples, records and variants are OCamlObject, and
+    // anything else is a function.
 
     public static boolean equal(Object a, Object b) {
         return order(a, b) == 0;
@@ -151,8 +152,11 @@ public final class OCamlRuntime {
 
     // == compares identities. OCaml's ints, bools and chars aren't references, so
     // they compare by value even though they're boxed here. Floats do too, to
-    // match what compiled code does when it knows the type.
+    // match what compiled code does when it knows the type. So do constant
+    // constructors, which OCaml also represents without a reference.
     public static boolean same(Object a, Object b) {
+        if (a instanceof OCamlObject x && x.fields.length == 0)
+            return equal(a, b);
         if (a instanceof Long || a instanceof Boolean || a instanceof Character || a instanceof Double)
             return equal(a, b);
         return a == b;
@@ -185,6 +189,8 @@ public final class OCamlRuntime {
             return compareStrings(x, (String) b);
         if (a instanceof Object[] x)
             return orderArrays(x, (Object[]) b);
+        if (a instanceof OCamlObject x)
+            return orderObjects(x, (OCamlObject) b);
         throw new IllegalArgumentException("compare: functional value");
     }
 
@@ -198,6 +204,18 @@ public final class OCamlRuntime {
                 return order;
         }
         return 0;
+    }
+
+    // Constant constructors (the ones without fields) come before the others,
+    // then the constructors are in declaration order, then the fields decide.
+    // Tuples and records all have the same variantId, so only fields matter.
+    private static int orderObjects(OCamlObject a, OCamlObject b) {
+        boolean constant = a.fields.length == 0;
+        if (constant != (b.fields.length == 0))
+            return constant ? -1 : 1;
+        if (a.variantId != b.variantId)
+            return Integer.signum(Integer.compare(a.variantId, b.variantId));
+        return orderArrays(a.fields, b.fields);
     }
 
     // OCaml orders strings by their UTF-8 bytes, which is the same as ordering by
