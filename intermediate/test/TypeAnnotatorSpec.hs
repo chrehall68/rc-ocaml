@@ -335,6 +335,31 @@ spec = do
       infer "let r = false || 1" `shouldSatisfy` isLeft'
       infer "let r = not 1" `shouldSatisfy` isLeft'
 
+  describe "labeled calls to a function of unknown type" $ do
+    let arrow label = TArrow label
+        option t = TCon "option" [t]
+    it "takes the labels from the call, in the order written" $
+      typeOf "use" "let use f = f ~b:1 ~a:true + 1"
+        `shouldBe` Right (arrow NoLabel (arrow (Labeled "b") TInt (arrow (Labeled "a") TBool TInt)) TInt)
+    it "keeps positional and labeled arguments interleaved" $
+      typeOf "use" "let use f = f 1 ~b:true \"s\" + 1"
+        `shouldBe` Right (arrow NoLabel (arrow NoLabel TInt (arrow (Labeled "b") TBool (arrow NoLabel TString TInt))) TInt)
+    it "types an optional argument as an optional parameter" $
+      typeOf "use" "let use f = f ?x:(Some 2) 1 + 1"
+        `shouldBe` Right (arrow NoLabel (arrow (Optional "x") (option TInt) (arrow NoLabel TInt TInt)) TInt)
+    it "rejects an optional argument that isn't an option" $
+      infer "let use f = f ?x:2 1" `shouldSatisfy` isLeft'
+    it "accepts a function whose labels are in the same order" $
+      typeOf "r" "let use f = f ~a:5 ~b:2\nlet sub ~a ~b = a - b\nlet r = use sub" `shouldBe` Right TInt
+    it "rejects a function whose labels are in another order" $
+      infer "let use f = f ~a:5 ~b:2\nlet sub ~b ~a = a - b\nlet r = use sub" `shouldSatisfy` isLeft'
+    -- OCaml rejects this; see the note in applyCurriedFunction
+    it "reorders a later call whose labels are in another order, unlike OCaml" $
+      typeOf "use" "let use f = f ~a:1 ~b:true + f ~b:false ~a:2"
+        `shouldBe` Right (arrow NoLabel (arrow (Labeled "a") TInt (arrow (Labeled "b") TBool TInt)) TInt)
+    it "handles the labeled result of a known function" $
+      typeOf "r" "let use g = g 1 ~a:2 + 1\nlet r = use (fun x ~a -> x + a)" `shouldBe` Right TInt
+
   describe "builtins in the typed ast" $ do
     it "puts a fully applied builtin in its own node" $
       lastValue "let r = 1 + 2" `shouldBe` Right (TEBuiltin (Binary Add (int 1) (int 2)))
