@@ -73,7 +73,7 @@ type Emit = StateT Supply (Either String)
 
 -- Compiles an expression that must have the given type. The expression compiler
 -- is passed to other modules as one of these, to avoid cyclic imports.
-type Compile = Env -> Type -> TExpr Type -> Emit Code
+type Compile = Env -> Type -> TExpr -> Emit Code
 
 reject :: String -> Emit a
 reject feature = lift (Left ("Jasmin backend does not support " ++ feature))

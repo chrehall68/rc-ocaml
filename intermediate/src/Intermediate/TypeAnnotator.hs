@@ -11,10 +11,12 @@ import qualified Data.Map
 import Data.Maybe (fromMaybe)
 import qualified Data.Set
 import qualified Frontend.Ast as Ast
+import Intermediate.InProgressTypedAst
 import Intermediate.SymbolTable (envFreeVars)
 import qualified Intermediate.SymbolTable as SymTab
+import Intermediate.Tighten (tighten)
 import Intermediate.Type
-import Intermediate.TypedAst
+import qualified Intermediate.TypedAst as Typed
 
 type OrError x = Either String x
 
@@ -31,7 +33,7 @@ liftTypes m = state $ \s ->
   let (a, ts) = runState m (typeState s) in (a, s {typeState = ts})
 
 -- lower the parsed ast to our lower representation, and add types where possible
-lowerAndInfer :: Ast.Program -> OrError (TProgram Type)
+lowerAndInfer :: Ast.Program -> OrError Typed.TProgram
 lowerAndInfer (Ast.Program _interface (Ast.UnitImplementation (implementation))) =
   -- ignore interface for now, then just translate implementation
   let items = case implementation of
@@ -43,7 +45,7 @@ lowerAndInfer (Ast.Program _interface (Ast.UnitImplementation (implementation)))
    in case lefts of
         [] ->
           -- finalize any annotations
-          return $ evalState (traverse resolveType (TProgram rights)) (typeState finalState)
+          tighten $ evalState (traverse resolveType (TProgram rights)) (typeState finalState)
         errors -> Left $ unlines errors
 
 lowerDefinitionOrExpr :: Ast.DefinitionOrExpr -> LowerAndInferM (TDefinition Type)

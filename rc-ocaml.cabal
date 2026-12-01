@@ -88,6 +88,10 @@ library intermediate
     Intermediate.TypedAst
     Intermediate.MatchChecker
 
+  other-modules:
+    Intermediate.InProgressTypedAst
+    Intermediate.Tighten
+
   -- Directories containing source files.
   hs-source-dirs:
     intermediate/src/

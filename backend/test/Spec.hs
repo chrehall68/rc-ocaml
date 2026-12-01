@@ -2,7 +2,8 @@ module Main (main) where
 
 import Backend.Jasmin (generateJasmin)
 import Data.List (isInfixOf)
-import Frontend.Ast (Constant (..), Path (..))
+import Data.List.NonEmpty (NonEmpty (..))
+import Frontend.Ast (Path (..))
 import Frontend.Lexer (alexScanTokens)
 import Frontend.Parser (parse)
 import Frontend.Tokens (IntLiteral (IntLiteral), IntRepresentation (Unspecified))
@@ -27,8 +28,8 @@ main = hspec $ describe "generateJasmin" $ do
       code `shouldContain` "  lload 1\n  ldc2_w 2\n  ladd\n"
 
   it "counts two-slot operands and shares the stack height at a conditional join" $ do
-    let condition = TEConstant TBool (TConstBool False)
-        choose = TEIf TFloat condition (double 1.5) (double 2.5)
+    let condition = TEConstant (TConstBool False)
+        choose = TEIf condition (double 1.5) (double 2.5)
         expression = binary "+." TFloat (double 3) choose
     withCode (generateExpressions [expression]) $ \code -> do
       code `shouldContain` "  .limit stack 4\n"
@@ -37,19 +38,19 @@ main = hspec $ describe "generateJasmin" $ do
   it "evaluates parallel right-hand sides before bringing the new names into scope" $ do
     let variable name = TEVar TInt (Path Nothing name)
         bind name rhs = TLetBinding (TPVariable TInt name) rhs
-        local = TELet TInt False [bind "x" (integer 2), bind "y" (variable "x")] (variable "y")
+        local = TELet False [bind "x" (integer 2), bind "y" (variable "x")] (variable "y")
         program = TProgram [TDefinitionLet False [bind "x" (integer 1)], TDefinitionExpr local, TDefinitionExpr (variable "x")]
         eprogram = ExhaustiveTProgram program
     withCode (generateJasmin "Program" eprogram) $ \code ->
       code `shouldContain` "  lstore 3\n  lload 1\n  lstore 5\n  lload 5\n  pop2\n  lload 1\n"
 
   it "quotes control characters, quotes, backslashes, and non-BMP characters" $ do
-    let expression = TEConstant TString (TConstString "a\n\"\\\x1f642")
+    let expression = TEConstant (TConstString "a\n\"\\\x1f642")
     withCode (generateExpressions [expression]) $ \code ->
       code `shouldContain` "  ldc \"a\\u000a\\\"\\\\\\ud83d\\ude42\"\n"
 
   it "returns a diagnostic for an unsupported expression" $ do
-    let expression = TEFunction (TArrow NoLabel TInt TInt) NoLabel Nothing []
+    let expression = TEFunction TInt NoLabel Nothing (TCase (TPWildcard TInt) Nothing (integer 1) :| [])
     generateExpressions [expression] `shouldSatisfy` either (isInfixOf "function values") (const False)
 
   it "rejects invalid class names before rendering" $
@@ -64,8 +65,8 @@ main = hspec $ describe "generateJasmin" $ do
 
   it "rejects branch targets outside a signed 16-bit offset" $ do
     let skipped = TLetBinding (TPWildcard TInt) (integer 1)
-        largeBranch = TELet TUnit False (replicate 9000 skipped) (TEConstant TUnit TConstUnit)
-        expression = TEIf TUnit (TEConstant TBool (TConstBool False)) largeBranch (TEConstant TUnit TConstUnit)
+        largeBranch = TELet False (replicate 9000 skipped) (TEConstant TConstUnit)
+        expression = TEIf (TEConstant (TConstBool False)) largeBranch (TEConstant TConstUnit)
     generateExpressions [expression] `shouldSatisfy` either (isInfixOf "16-bit offset limit") (const False)
 
   -- lists are just another variant. We no longer need special treatment for them
@@ -112,20 +113,20 @@ compile source =
     >>= checkExhaustiveness
     >>= generateJasmin "Program"
 
-generateExpressions :: [TExpr Type] -> Either String [(String, String)]
+generateExpressions :: [TExpr] -> Either String [(String, String)]
 generateExpressions = generateJasmin "Program" . ExhaustiveTProgram . TProgram . map TDefinitionExpr
 
 -- checks the code of every generated class together
 withCode :: Either String [(String, String)] -> (String -> Expectation) -> Expectation
 withCode result check = either expectationFailure (check . concatMap snd) result
 
-integer :: Integer -> TExpr Type
-integer n = TEConstant TInt (TConstInt (IntLiteral n Unspecified))
+integer :: Integer -> TExpr
+integer n = TEConstant (TConstInt (IntLiteral n Unspecified))
 
-double :: Double -> TExpr Type
-double = TEConstant TFloat . TConstDouble
+double :: Double -> TExpr
+double = TEConstant . TConstDouble
 
-binary :: String -> Type -> TExpr Type -> TExpr Type -> TExpr Type
+binary :: String -> Type -> TExpr -> TExpr -> TExpr
 binary name ty left right =
   let inner = TArrow NoLabel ty ty
       operator = TEVar (TArrow NoLabel ty inner) (Path Nothing name)

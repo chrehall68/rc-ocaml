@@ -6,11 +6,12 @@ import Backend.Jasmin.Function
 import Control.Monad (foldM, unless, when)
 import Control.Monad.State.Strict (lift, runStateT)
 import Data.Char (isAsciiLower, isAsciiUpper, isDigit, ord)
+import Data.List.NonEmpty (NonEmpty (..))
 import qualified Data.Map.Strict as Map
 import Frontend.Ast (Path (..))
 import Frontend.Tokens (IntLiteral (IntLiteral), IntRepresentation (Unspecified))
 import Intermediate.MatchChecker (ExhaustiveTProgram (..))
-import Intermediate.Type (ArgLabel (..), Type (..), builtinTypeName)
+import Intermediate.Type (ArgLabel (..), Type (..))
 import Intermediate.TypedAst
 import Numeric (showHex)
 
@@ -47,7 +48,7 @@ validClassName = validPart False
             _ : remaining -> validPart True remaining
     identifierStart c = isAsciiLower c || isAsciiUpper c || c == '_' || c == '$'
 
-emitDefinition :: (Env, Code) -> TDefinition Type -> Emit (Env, Code)
+emitDefinition :: (Env, Code) -> TDefinition -> Emit (Env, Code)
 emitDefinition (env, code) definition = case definition of
   TDefinitionType _ -> pure (env, code)
   TDefinitionLet recursive bindings -> do
@@ -57,7 +58,7 @@ emitDefinition (env, code) definition = case definition of
     expressionCode <- emitDiscarded env expression
     pure (env, code <> expressionCode)
 
-emitBindings :: Env -> Bool -> [TLetBinding Type] -> Emit (Env, Code)
+emitBindings :: Env -> Bool -> [TLetBinding] -> Emit (Env, Code)
 emitBindings env recursive bindings = do
   when recursive $ reject "recursive bindings"
   -- A parallel let group evaluates its RHSs in the original environment.
@@ -65,30 +66,30 @@ emitBindings env recursive bindings = do
   where
     bind (newEnv, code) (TLetBinding pat rhs) = case pat of
       TPVariable ty name -> do
-        requireType ty (exprAnnotation rhs)
+        requireType ty (exprType rhs)
         rhsCode <- emitExpr env rhs
         local <- freshLocal ty
         pure (Map.insert name (LocalBinding local) newEnv, code <> rhsCode <> access "store" (-1) local)
       TPWildcard ty -> do
-        requireType ty (exprAnnotation rhs)
+        requireType ty (exprType rhs)
         rhsCode <- emitDiscarded env rhs
         pure (newEnv, code <> rhsCode)
       _ -> reject "destructuring bindings"
 
-emitDiscarded :: Env -> TExpr Type -> Emit Code
+emitDiscarded :: Env -> TExpr -> Emit Code
 emitDiscarded env expression = do
   code <- emitExpr env expression
-  valueKind <- kind (exprAnnotation expression)
+  valueKind <- kind (exprType expression)
   pure (code <> discard valueKind)
 
-emitExpected :: Env -> Type -> TExpr Type -> Emit Code
+emitExpected :: Env -> Type -> TExpr -> Emit Code
 emitExpected env ty expression = do
-  requireType ty (exprAnnotation expression)
+  requireType ty (exprType expression)
   emitExpr env expression
 
-emitExpr :: Env -> TExpr Type -> Emit Code
+emitExpr :: Env -> TExpr -> Emit Code
 emitExpr env expression = case expression of
-  TEConstant ty constant -> emitConstant ty constant
+  TEConstant constant -> emitConstant constant
   TEVar ty (Path Nothing name) -> case Map.lookup name env of
     Just (LocalBinding local@(Local boundType _ _)) -> do
       requireLocalType ty boundType
@@ -97,25 +98,24 @@ emitExpr env expression = case expression of
     Nothing -> reject ("unbound or first-class value " ++ show name)
   TEVar _ _ -> reject "module-qualified values"
   TEApply {} -> emitApply env expression
-  TELet ty recursive bindings body -> do
+  TELet recursive bindings body -> do
     (newEnv, bindingsCode) <- emitBindings env recursive bindings
-    bodyCode <- emitExpected newEnv ty body
+    bodyCode <- emitExpr newEnv body
     pure (bindingsCode <> bodyCode)
-  TESequence ty first second ->
-    (<>) <$> emitDiscarded env first <*> emitExpected env ty second
-  TEIf ty condition yes no -> do
+  TESequence first second ->
+    (<>) <$> emitDiscarded env first <*> emitExpr env second
+  TEIf condition yes no -> do
     elseLabel <- freshLabel
     endLabel <- freshLabel
     test <- emitExpected env TBool condition
-    yesCode <- emitExpected env ty yes
-    noCode <- emitExpected env ty no
+    yesCode <- emitExpr env yes
+    noCode <- emitExpected env (exprType yes) no
     pure $
       test
         <> instruction (-1) ("ifeq " ++ elseLabel)
         <> alternatives (yesCode <> instruction 0 ("goto " ++ endLabel)) (label elseLabel <> noCode)
         <> label endLabel
-  TEWhile ty condition body -> do
-    requireType TUnit ty
+  TEWhile condition body -> do
     start <- freshLabel
     end <- freshLabel
     test <- emitExpected env TBool condition
@@ -127,8 +127,7 @@ emitExpr env expression = case expression of
         <> bodyCode
         <> instruction 0 ("goto " ++ start)
         <> label end
-  TEFor ty name first lastValue increasing body -> do
-    requireType TUnit ty
+  TEFor name first lastValue increasing body -> do
     startCode <- emitExpected env TInt first
     endCode <- emitExpected env TInt lastValue
     counter <- freshLocal TInt
@@ -166,12 +165,11 @@ emitExpr env expression = case expression of
   TEFieldAccess {} -> reject "record field access"
   TEFieldAssignment {} -> reject "record field assignment"
   TEMatch {} -> reject "pattern matching"
-  TEFunction (TArrow _ _ result) NoLabel Nothing [TCase (TPVariable argument name) Nothing body] ->
-    emitFunction emitExpected env name argument result body
+  TEFunction argument NoLabel Nothing (TCase (TPVariable _ name) Nothing body :| []) ->
+    emitFunction emitExpected env name argument (exprType body) body
   TEFunction {} -> reject "function values with labels, defaults, or pattern parameters"
-  TETry {} -> reject "exception handling"
 
-emitApply :: Env -> TExpr Type -> Emit Code
+emitApply :: Env -> TExpr -> Emit Code
 emitApply env application = case application of
   TEApply result (TEApply _ (TEVar _ (Path Nothing name)) left) right
     | Map.notMember name env,
@@ -221,47 +219,40 @@ emitApply env application = case application of
           ("float_of_int", (TInt, TFloat, 0, "l2d"))
         ]
 
-emitConstant :: Type -> TConstant -> Emit Code
-emitConstant ty constant = case constant of
+emitConstant :: TConstant -> Emit Code
+emitConstant constant = case constant of
   TConstInt (IntLiteral number Unspecified) -> do
     let n = toInteger number
     when (n < negate (2 ^ (62 :: Int)) || n >= 2 ^ (62 :: Int)) $
       lift (Left ("Integer outside signed 63-bit range: " ++ show n))
-    literal TInt 2 (show n) -- we don't actually need the L part
+    literal 2 (show n) -- we don't actually need the L part
   TConstInt _ -> reject "integer literals with an explicit size suffix"
   TConstDouble number
-    | isNaN number -> floatingDivision "dconst_0" "dconst_0"
-    | isInfinite number -> do
-        code <- floatingDivision "dconst_1" "dconst_0"
-        pure (code <> if number < 0 then instruction 0 "dneg" else mempty)
-    | otherwise -> literal TFloat 2 (show number)
+    | isNaN number -> pure (floatingDivision "dconst_0" "dconst_0")
+    | isInfinite number ->
+        pure (floatingDivision "dconst_1" "dconst_0" <> if number < 0 then instruction 0 "dneg" else mempty)
+    | otherwise -> literal 2 (show number)
   TConstChar character
-    | ord character <= 255 -> literal TChar 1 (show (ord character))
+    | ord character <= 255 -> literal 1 (show (ord character))
     | otherwise -> reject "character literals outside the OCaml byte range"
   TConstString value -> do
     let (size, quoted) = jasminString value
     when (size > 65535) $ lift (Left "String literal exceeds the JVM constant pool entry limit")
-    literal TString 1 quoted
-  TConstBool boolean -> do
-    requireType TBool ty
+    literal 1 quoted
+  TConstBool boolean ->
     pure (instruction 1 (if boolean then "iconst_1" else "iconst_0"))
-  TConstUnit -> requireType TUnit ty >> pure mempty
+  TConstUnit -> pure mempty
   -- ConstantList -> case ty of
   --   TCon "list" [_] -> pure (instruction 1 "aconst_null")
   --   _ -> reject ("empty list with type " ++ show ty)
-  TConstEmptyArray -> case ty of
-    TCon name [_] | name == builtinTypeName "array" -> pure (instruction 1 "iconst_0" <> instruction 0 "anewarray java/lang/Object")
-    _ -> reject ("empty array with type " ++ show ty)
-  TConstVariant _ -> reject "variant constants"
-  TConstPolymorphicVariant _ -> reject "polymorphic variant constants"
+  TConstEmptyArray _ -> pure (instruction 1 "iconst_0" <> instruction 0 "anewarray java/lang/Object")
+  TConstVariant _ _ -> reject "variant constants"
   where
-    literal expected slots operand = do
-      requireType expected ty
+    literal slots operand = do
       let opcode = if slots == 2 then "ldc2_w " else "ldc "
       pure (instruction slots (opcode ++ operand))
-    floatingDivision numerator denominator = do
-      requireType TFloat ty
-      pure (instruction 2 numerator <> instruction 2 denominator <> instruction (-2) "ddiv")
+    floatingDivision numerator denominator =
+      instruction 2 numerator <> instruction 2 denominator <> instruction (-2) "ddiv"
 
 -- Jasmin reads Unicode escapes as UTF-16 code units. The size check uses
 -- the modified UTF-8 byte count used by the JVM's CONSTANT_Utf8 entries.

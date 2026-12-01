@@ -2,7 +2,9 @@
 
 module TypeAnnotatorSpec (spec) where
 
+import Data.Foldable (toList)
 import Data.List (isInfixOf)
+import Data.List.NonEmpty (NonEmpty (..))
 import Frontend.Ast (Path (..))
 import Frontend.Lexer (alexScanTokens)
 import Frontend.Parser (parse)
@@ -14,7 +16,7 @@ import Intermediate.TypedAst
 import Test.Hspec
 
 -- lex, parse, and type check a whole source string
-infer :: String -> Either String (TProgram Type)
+infer :: String -> Either String TProgram
 infer src = alexScanTokens src >>= parse >>= lowerAndInfer
 
 -- the (resolved) type of every top level let-bound name, in order
@@ -111,7 +113,7 @@ spec = do
     it "keeps the loop as a TEFor node" $ do
       TProgram defs <- either fail return (infer "let r = for i = 1 to 3 do () done")
       case defs of
-        [TDefinitionLet _ [TLetBinding _ (TEFor _ "i" _ _ True _)]] -> return ()
+        [TDefinitionLet _ [TLetBinding _ (TEFor "i" _ _ True _)]] -> return ()
         _ -> expectationFailure $ "expected a TEFor, got " ++ show defs
     it "rejects non-int bounds" $ do
       infer "let r = for i = 1.0 to 3 do () done" `shouldSatisfy` isLeft'
@@ -298,12 +300,31 @@ spec = do
     it "shares a named type variable within one definition" $
       infer "let f (x : 'a) (y : 'a) = (x + 1, y)\nlet r = f 1 \"s\"" `shouldSatisfy` isLeft'
 
+  describe "the typed ast" $ do
+    it "gives a function its arrow type from the parameter and body" $ do
+      TProgram defs <- either fail return (infer "let f x = x + 1")
+      case defs of
+        [TDefinitionLet _ [TLetBinding _ f@(TEFunction TInt NoLabel Nothing _)]] ->
+          exprType f `shouldBe` TArrow NoLabel TInt TInt
+        _ -> expectationFailure $ "expected a function of an int, got " ++ show defs
+    it "keeps the option as the argument type of an optional parameter with a default" $ do
+      TProgram defs <- either fail return (infer "let f ?(x = 1) () = x")
+      case defs of
+        [TDefinitionLet _ [TLetBinding _ (TEFunction parameter _ (Just _) (TCase pat _ _ :| []))]] ->
+          (parameter, patternType pat) `shouldBe` (TCon "option" [TInt], TInt)
+        _ -> expectationFailure $ "expected a function with a default, got " ++ show defs
+    it "resolves the element type of an empty array" $ do
+      TProgram defs <- either fail return (infer "let a : int array = [||]")
+      case defs of
+        [TDefinitionLet _ [TLetBinding _ e]] -> e `shouldBe` TEConstant (TConstEmptyArray TInt)
+        _ -> expectationFailure $ "expected one binding, got " ++ show defs
+
   describe "lists as constructors" $ do
     it "lowers [] to the constant constructor" $ do
       TProgram defs <- either fail return (infer "let r = []")
       case defs of
-        [TDefinitionLet _ [TLetBinding _ (TEConstant _ c)]] ->
-          fmap SymTab.constructorName (case c of TConstVariant r -> Just r; _ -> Nothing) `shouldBe` Just "[]"
+        [TDefinitionLet _ [TLetBinding _ (TEConstant c)]] ->
+          fmap SymTab.constructorName (case c of TConstVariant r _ -> Just r; _ -> Nothing) `shouldBe` Just "[]"
         _ -> expectationFailure "unexpected shape"
     it "lowers :: to a variant applied to a tuple" $ do
       TProgram defs <- either fail return (infer "let r = 1 :: []")
@@ -519,11 +540,11 @@ spec = do
       let Right (TProgram defs) = infer "type t = A | B of int | C\nlet r = match B 1 with | A -> 0 | B x -> x | C -> 2"
           refs = [r | TDefinitionLet _ [TLetBinding _ e] <- defs, r <- exprRefs e]
           exprRefs e = case e of
-            TEMatch _ scrut cases -> exprRefs scrut ++ concat [patRefs p | TCase p _ _ <- cases]
+            TEMatch scrut cases -> exprRefs scrut ++ concat [patRefs p | TCase p _ _ <- toList cases]
             TEVariant _ ref _ -> [ref]
             _ -> []
           patRefs p = case p of
-            TPConstant _ (TConstVariant ref) -> [ref]
+            TPConstant (TConstVariant ref _) -> [ref]
             TPVariant _ ref _ -> [ref]
             _ -> []
       map SymTab.constructorName refs `shouldBe` ["B", "A", "B", "C"]

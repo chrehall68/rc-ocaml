@@ -10,7 +10,7 @@ import Intermediate.SymbolTable (ConstructorInfo (..), FieldInfo (..), Sibling (
 import Intermediate.Type (Type (..), TypeVar)
 import Intermediate.TypedAst
 
-newtype ExhaustiveTProgram = ExhaustiveTProgram (TProgram Type)
+newtype ExhaustiveTProgram = ExhaustiveTProgram TProgram
 
 -- an example value that a match fails to cover
 data Witness
@@ -99,55 +99,56 @@ collectErrors results =
 -- we'll walk the same type tree
 -- in the case of everything being exhaustive, nothing needs to be returned
 -- otherwise, an error string of example cases not matched are returned
-checkExhaustiveness :: TProgram Type -> Either String ExhaustiveTProgram
+checkExhaustiveness :: TProgram -> Either String ExhaustiveTProgram
 checkExhaustiveness prog@(TProgram definitions) =
   case collectErrors $ map checkDefinition definitions of
     Right () -> return $ ExhaustiveTProgram prog
     Left errs -> Left $ intercalate "\n" (map renderMatchError errs)
 
-checkDefinition :: TDefinition Type -> Check
+checkDefinition :: TDefinition -> Check
 checkDefinition (TDefinitionType _) = return ()
 checkDefinition (TDefinitionExpr expr) = checkExpr expr
 checkDefinition (TDefinitionLet _ bindings) = collectErrors $ map checkBinding bindings
 
 -- the pattern of a let binding must match every value, like a single-case match
-checkBinding :: TLetBinding Type -> Check
+checkBinding :: TLetBinding -> Check
 checkBinding (TLetBinding pat expr) =
-  collectErrors [checkCases (patternAnnotation pat) [TCase pat Nothing expr], checkExpr expr]
+  collectErrors [checkCases (patternType pat) [TCase pat Nothing expr], checkExpr expr]
 
-checkExpr :: TExpr Type -> Check
+checkExpr :: TExpr -> Check
 checkExpr expr = case expr of
-  TEConstant _ _ -> return ()
+  TEConstant _ -> return ()
   TEVar _ _ -> return ()
   TEVariant _ _ inner -> checkExpr inner
-  TETuple _ e1 e2 rest -> collectErrors $ map checkExpr (e1 : e2 : rest)
+  TETuple e1 e2 rest -> collectErrors $ map checkExpr (e1 : e2 : rest)
   TEArray _ exprs -> collectErrors $ map checkExpr $ NE.toList exprs
   TERecord _ (Just source) rest -> collectErrors $ map checkExpr $ source : (map snd rest)
   TERecord _ _ rest -> collectErrors $ map checkExpr $ map snd rest
   TEApply _ fn arg -> collectErrors $ map checkExpr [fn, arg]
   TEFieldAccess _ source _ -> checkExpr source
-  TEFieldAssignment _ source _ val -> collectErrors $ map checkExpr [source, val]
-  TEIf _ cond then_ else_ -> collectErrors $ map checkExpr [cond, then_, else_]
-  TEWhile _ cond body -> collectErrors $ map checkExpr [cond, body]
-  TEFor _ _ start end _ body -> collectErrors $ map checkExpr [start, end, body]
-  TESequence _ left right -> collectErrors $ map checkExpr [left, right]
-  TELet _ _ bindings body -> collectErrors $ checkExpr body : map checkBinding bindings
+  TEFieldAssignment source _ val -> collectErrors $ map checkExpr [source, val]
+  TEIf cond then_ else_ -> collectErrors $ map checkExpr [cond, then_, else_]
+  TEWhile cond body -> collectErrors $ map checkExpr [cond, body]
+  TEFor _ start end _ body -> collectErrors $ map checkExpr [start, end, body]
+  TESequence left right -> collectErrors $ map checkExpr [left, right]
+  TELet _ bindings body -> collectErrors $ checkExpr body : map checkBinding bindings
   -- deliberately applying match and function last
   TEFunction _ _ defaultExpr cases_ ->
-    -- the matched type is the parameter's, not the whole arrow type
-    -- (every case's pattern has it, but a function always has at least one case)
-    let paramTp = patternAnnotation (head [pat | TCase pat _ _ <- cases_])
-     in collectErrors $ checkCases paramTp cases_ : map checkExpr (maybe id (:) defaultExpr (caseExprs cases_))
-  TEMatch _ matchedExpr cases_ ->
-    collectErrors $ checkCases (exprAnnotation matchedExpr) cases_ : map checkExpr (matchedExpr : caseExprs cases_)
-  TETry _ _ _ -> return () -- TODO
+    -- the matched type is the pattern's, which differs from the argument's for
+    -- optional parameters with a default
+    let TCase firstPat _ _ = NE.head cases_
+        allCases = NE.toList cases_
+     in collectErrors $ checkCases (patternType firstPat) allCases : map checkExpr (maybe id (:) defaultExpr (caseExprs allCases))
+  TEMatch matchedExpr cases_ ->
+    let allCases = NE.toList cases_
+     in collectErrors $ checkCases (exprType matchedExpr) allCases : map checkExpr (matchedExpr : caseExprs allCases)
 
-caseExprs :: [TCase Type] -> [TExpr Type]
+caseExprs :: [TCase] -> [TExpr]
 caseExprs = concatMap (\(TCase _ guard body) -> maybe id (:) guard [body])
 
 -- guarded cases never count towards exhaustiveness (like ocaml), but we
 -- remember that they exist so the error can mention them
-checkCases :: Type -> [TCase Type] -> Check
+checkCases :: Type -> [TCase] -> Check
 checkCases matchedTp cases_ =
   let unguarded =
         concatMap
@@ -163,18 +164,18 @@ checkCases matchedTp cases_ =
         Just (w : []) -> Left [MatchError w hasGuards]
         Just _ -> error "impossible"
 
-findUncoveredConstant :: [TPattern Type] -> [t] -> (t -> TPattern Type -> Bool) -> Maybe t
+findUncoveredConstant :: [TPattern] -> [t] -> (t -> TPattern -> Bool) -> Maybe t
 findUncoveredConstant patterns constantSpan isMatchedBy =
   find (\constant -> not $ any (isMatchedBy constant) patterns) constantSpan
 
 -- reduce a pattern to the alternatives it is made of
 -- TODO: expand or-patterns here once they exist in the typed ast
-flattenPat :: TPattern Type -> TPattern Type
+flattenPat :: TPattern -> TPattern
 flattenPat pat = case pat of
-  TPAlias _ inner _ -> flattenPat inner
+  TPAlias inner _ -> flattenPat inner
   _ -> pat
 
-isWildcard :: TPattern Type -> Bool
+isWildcard :: TPattern -> Bool
 isWildcard pat = case flattenPat pat of
   TPWildcard _ -> True
   TPVariable _ _ -> True
@@ -184,7 +185,7 @@ isWildcard pat = case flattenPat pat of
 -- https://www.cambridge.org/core/journals/journal-of-functional-programming/article/warnings-for-pattern-matching/3165B75113781E2431E3856972940347
 -- types that need to be matched, patterns still available to do that matching, our pattern
 -- witness is Just if useful, Nothing if not usefull
-checkUsefulness :: [Type] -> [[TPattern Type]] -> [TPattern Type] -> Maybe [Witness]
+checkUsefulness :: [Type] -> [[TPattern]] -> [TPattern] -> Maybe [Witness]
 -- no more types to narrow
 checkUsefulness remainingTypes [] _ =
   -- no pats made it this far, so we successfully found a witness already.
@@ -206,31 +207,31 @@ checkUsefulness (headType : tailTypes) remainingPats (headExamined : tailExamine
           -- find that constructor
           let space = [0 ..]
               valueExtracter = \pat -> case pat of
-                TPConstant _ (TConstInt (IntLiteral v _)) -> Just v
+                TPConstant (TConstInt (IntLiteral v _)) -> Just v
                 _ -> Nothing
            in wildcardAction space valueExtracter WInt
         TBool ->
           let space = [True, False]
               valueExtracter = \pat -> case pat of
-                TPConstant _ (TConstBool v) -> Just v
+                TPConstant (TConstBool v) -> Just v
                 _ -> Nothing
            in wildcardAction space valueExtracter WBool
         TFloat ->
           let space = [0 ..]
               valueExtracter = \pat -> case pat of
-                TPConstant _ (TConstDouble v) -> Just v
+                TPConstant (TConstDouble v) -> Just v
                 _ -> Nothing
            in wildcardAction space valueExtracter WDouble
         TChar ->
           let space = ['\0' .. '\255']
               valueExtracter = \pat -> case pat of
-                TPConstant _ (TConstChar v) -> Just v
+                TPConstant (TConstChar v) -> Just v
                 _ -> Nothing
            in wildcardAction space valueExtracter WChar
         TString ->
           let space = map (\x -> replicate x 'a') [0 ..]
               valueExtracter = \pat -> case pat of
-                TPConstant _ (TConstString v) -> Just v
+                TPConstant (TConstString v) -> Just v
                 _ -> Nothing
            in wildcardAction space valueExtracter WString
         TArrow _ _ _ ->
@@ -279,41 +280,41 @@ checkUsefulness (headType : tailTypes) remainingPats (headExamined : tailExamine
         (TUnit, _) ->
           -- should be everything
           (WTuple [] :) <$> checkUsefulness tailTypes (map tail remainingPats) tailExamined
-        (TInt, TPConstant _ (TConstInt (IntLiteral x _))) ->
+        (TInt, TPConstant (TConstInt (IntLiteral x _))) ->
           let nextPats = takeMatchingRests $ \pat -> case pat of
-                TPConstant _ (TConstInt (IntLiteral v _)) -> v == x
+                TPConstant (TConstInt (IntLiteral v _)) -> v == x
                 _ -> False
            in (WInt x :) <$> checkUsefulness tailTypes nextPats tailExamined
-        (TBool, TPConstant _ (TConstBool x)) ->
+        (TBool, TPConstant (TConstBool x)) ->
           let nextPats = takeMatchingRests $ \pat -> case pat of
-                TPConstant _ (TConstBool v) -> v == x
+                TPConstant (TConstBool v) -> v == x
                 _ -> False
            in (WBool x :) <$> checkUsefulness tailTypes nextPats tailExamined
-        (TFloat, TPConstant _ (TConstDouble x)) ->
+        (TFloat, TPConstant (TConstDouble x)) ->
           let nextPats = takeMatchingRests $ \pat -> case pat of
-                TPConstant _ (TConstDouble v) -> v == x
+                TPConstant (TConstDouble v) -> v == x
                 _ -> False
            in (WDouble x :) <$> checkUsefulness tailTypes nextPats tailExamined
-        (TChar, TPConstant _ (TConstChar x)) ->
+        (TChar, TPConstant (TConstChar x)) ->
           let nextPats = takeMatchingRests $ \pat -> case pat of
-                TPConstant _ (TConstChar v) -> v == x
+                TPConstant (TConstChar v) -> v == x
                 _ -> False
            in (WChar x :) <$> checkUsefulness tailTypes nextPats tailExamined
-        (TString, TPConstant _ (TConstString x)) ->
+        (TString, TPConstant (TConstString x)) ->
           let nextPats = takeMatchingRests $ \pat -> case pat of
-                TPConstant _ (TConstString v) -> v == x
+                TPConstant (TConstString v) -> v == x
                 _ -> False
            in (WString x :) <$> checkUsefulness tailTypes nextPats tailExamined
         (TArrow _ _ _, _) -> error "arrows should always be wildcards"
-        (TTuple types, TPTuple _ headItems) ->
+        (TTuple types, TPTuple first second rest) ->
           -- expand the tuple and update all things
-          tupleAction types (Just headItems)
+          tupleAction types (Just (first : second : rest))
         (TCon _ typeArgs, TPRecord _ info given) ->
           -- fields the pattern doesn't mention match anything
           let items = [maybe (TPWildcard tp) id (lookup name (givenFields given)) | (name, tp) <- zip (recordFields info) (recordTypes typeArgs info)]
            in recordAction typeArgs info (Just items)
         (TCon _ typeArgs, TPVariant _ info inner) -> setupTConCall typeArgs info (Just [inner]) >>= Just . wrapConstructor info
-        (TCon _ typeArgs, TPConstant _ (TConstVariant info)) -> setupTConCall typeArgs info (Just []) >>= Just . wrapConstructor info
+        (TCon _ typeArgs, TPConstant (TConstVariant info _)) -> setupTConCall typeArgs info (Just []) >>= Just . wrapConstructor info
         _ -> error "impossible"
   where
     -- automatically includes wildcards
@@ -362,8 +363,8 @@ checkUsefulness (headType : tailTypes) remainingPats (headExamined : tailExamine
             TPVariable _ _ ->
               -- similar thing here
               wildcards ++ rest
-            TPTuple _ pats ->
-              pats ++ rest
+            TPTuple first second others ->
+              first : second : others ++ rest
             _ -> error "impossible"
           expanded = map expander remainingPats
           expandedTypes = types ++ tailTypes
@@ -412,7 +413,7 @@ checkUsefulness (headType : tailTypes) remainingPats (headExamined : tailExamine
           expander = \(pat : rest) -> case flattenPat pat of
             TPWildcard _ -> [desiredWildcards ++ rest]
             TPVariable _ _ -> [desiredWildcards ++ rest]
-            TPConstant _ (TConstVariant info) | info == desiredConstr -> [rest]
+            TPConstant (TConstVariant info _) | info == desiredConstr -> [rest]
             TPVariant _ info innerPat | info == desiredConstr -> [innerPat : rest]
             _ -> []
           expandedPats = concatMap expander remainingPats
@@ -421,7 +422,7 @@ checkUsefulness (headType : tailTypes) remainingPats (headExamined : tailExamine
        in checkUsefulness expandedTypes expandedPats expandedExamined
 
     extractConstr = \pat -> case pat of
-      TPConstant _ (TConstVariant constrRef) -> [constrRef]
+      TPConstant (TConstVariant constrRef _) -> [constrRef]
       TPVariant _ constrRef _ -> [constrRef]
       _ -> []
     headConstrs = concatMap extractConstr heads
@@ -431,7 +432,7 @@ recordTypes :: [Type] -> FieldInfo -> [Type]
 recordTypes typeArgs info = map (substParams (zip (fieldParams info) typeArgs)) (recordFieldTypes info)
 
 -- the patterns a record pattern gives, by field name
-givenFields :: [(Path, TPattern Type)] -> [(String, TPattern Type)]
+givenFields :: [(Path, TPattern)] -> [(String, TPattern)]
 givenFields given = [(name, p) | (Path _ name, p) <- given]
 
 -- extracts a constructor's witness from the witnesses of its argument columns
@@ -444,7 +445,7 @@ wrapConstructor (ConstructorInfo name _ _ _ args _) witnesses = case (args, witn
 
 -- returns the indices of the cases that can never match, by position, because the unguarded cases
 -- above them already match everything they would
-uselessCases :: Type -> [TCase Type] -> [Int]
+uselessCases :: Type -> [TCase] -> [Int]
 uselessCases matchedTp cases_ =
   [ i
   | (i, TCase pat _ _) <- zip [0 ..] cases_,

@@ -1,10 +1,12 @@
 -- typed AST produced by type checking
--- every node carries an annotation t (which holds the in-progress or resolved Type).
--- This allows automatic traversal (since Traversable requires this kind)
--- Note: while the typed AST guarantees types match up,
--- it doesn't guarantee that matches are exhaustive
+-- unlike InProgressTypedAst, this stores slightly stricter types
+-- for more type safety / less warnings when using it.
+-- Note: the types here don't enforce that types agree between nodes (e.g. that both
+-- branches of an if have the same type), but those are still guaranteed to agree
+-- since the ast passed type checking
+-- It also doesn't guarantee that matches are exhaustive
 
--- We also lower some language constructs:
+-- This AST also lowers some language constructs:
 --   - f a b                     -> TEApply (TEApply f a) b
 --   - a + b, -a                 -> applications of the operator's TEVar
 --   - a.(i), a.(i) <- v, s.[i]  -> Array.get / Array.set / String.get calls
@@ -19,11 +21,16 @@
 
 module Intermediate.TypedAst where
 
-import Data.List.NonEmpty (NonEmpty)
+import Data.List.NonEmpty (NonEmpty (..))
 import Frontend.Ast (Path, TypeDefinition)
 import Frontend.Tokens (IntLiteral)
 import Intermediate.SymbolTable (ConstructorInfo, FieldInfo)
-import Intermediate.Type (ArgLabel)
+import Intermediate.Type (ArgLabel, Type (..), TypeName, builtinTypeName)
+
+-- a named type constructor applied to its arguments, which is the type of
+-- every variant and record
+data NamedType = NamedType TypeName [Type]
+  deriving (Show, Eq)
 
 -- the constants that can remain after lowering
 -- (unlike the parsed Constant, there is no list constant: [] is the constant constructor "[]")
@@ -34,127 +41,142 @@ data TConstant
   | TConstString String
   | TConstBool Bool
   | TConstUnit
-  | -- the empty array [||]
-    TConstEmptyArray
+  | -- the empty array [||], with its element type
+    TConstEmptyArray Type
   | -- a constructor without arguments, including [] and None
-    TConstVariant ConstructorInfo
-  | -- `Tagname
-    TConstPolymorphicVariant String
+    TConstVariant ConstructorInfo NamedType
   deriving (Show, Eq)
 
--- t is the type of the expression itself
--- thus for TEApply, t is the result of the application,
--- while for TEFunction t is the whole arrow type
-data TExpr t
-  = TEConstant t TConstant
+data TExpr
+  = TEConstant TConstant
   | -- a (potentially module-qualified) value name, including operators like (+)
-    TEVar t Path
+    TEVar Type Path
   | -- constructor applied to its argument; constant constructors stay in TEConstant
     -- a constructor with several arguments takes them as one tuple
-    TEVariant t ConstructorInfo (TExpr t)
-  | -- TODO: needs row types before it can be typed
-
-    -- | TEPolymorphicVariant t String (TExpr t)
-    -- a tuple always has at least two elements
-    TETuple t (TExpr t) (TExpr t) [TExpr t]
-  | TEArray t (NonEmpty (TExpr t))
+    TEVariant NamedType ConstructorInfo TExpr
+  | -- a tuple always has at least two elements
+    TETuple TExpr TExpr [TExpr]
+  | -- element type, elements
+    TEArray Type (NonEmpty TExpr)
   | -- source record, changed fields; record literals have no source
-    TERecord t (Maybe (TExpr t)) [(Path, TExpr t)]
-  | -- function, argument
+    TERecord NamedType (Maybe TExpr) [(Path, TExpr)]
+  | -- result type, function, argument
     -- labeled arguments are reordered to match the function's parameter order,
     -- and omitted optional arguments are filled in with None
-    TEApply t (TExpr t) (TExpr t)
-  | TEFieldAccess t (TExpr t) Path
-  | TEFieldAssignment t (TExpr t) Path (TExpr t)
+    TEApply Type TExpr TExpr
+  | -- field type, record, field
+    TEFieldAccess Type TExpr Path
+  | -- record, field, value; always unit
+    TEFieldAssignment TExpr Path TExpr
   | -- if is cond then else
-    TEIf t (TExpr t) (TExpr t) (TExpr t)
-  | -- while is cond body
-    TEWhile t (TExpr t) (TExpr t)
-  | -- loop variable, start, end, isTo, body
-    TEFor t String (TExpr t) (TExpr t) Bool (TExpr t)
+    TEIf TExpr TExpr TExpr
+  | -- while is cond body; always unit
+    TEWhile TExpr TExpr
+  | -- loop variable, start, end, isTo, body; always unit
+    TEFor String TExpr TExpr Bool TExpr
   | -- left right
-    TESequence t (TExpr t) (TExpr t)
-  | TEMatch t (TExpr t) [TCase t]
+    TESequence TExpr TExpr
+  | TEMatch TExpr (NonEmpty TCase)
   | -- a one-argument function that matches its argument against the cases
+    -- the type is the argument's, as passed by the caller
     -- the default is only present for optional parameters, e.g. ?(x = 1)
-    TEFunction t ArgLabel (Maybe (TExpr t)) [TCase t]
-  | TETry t (TExpr t) [TCase t]
+    TEFunction Type ArgLabel (Maybe TExpr) (NonEmpty TCase)
   | -- isRec, bindings, body
-    TELet t Bool [TLetBinding t] (TExpr t)
-  deriving (Show, Eq, Functor, Foldable, Traversable)
+    TELet Bool [TLetBinding] TExpr
+  deriving (Show, Eq)
 
 -- pattern, guard, body
-data TCase t = TCase (TPattern t) (Maybe (TExpr t)) (TExpr t)
-  deriving (Show, Eq, Functor, Foldable, Traversable)
+data TCase = TCase TPattern (Maybe TExpr) TExpr
+  deriving (Show, Eq)
 
-data TLetBinding t = TLetBinding (TPattern t) (TExpr t)
-  deriving (Show, Eq, Functor, Foldable, Traversable)
+data TLetBinding = TLetBinding TPattern TExpr
+  deriving (Show, Eq)
 
-data TPattern t
-  = TPVariable t String
-  | TPWildcard t
-  | TPConstant t TConstant
-  | TPAlias t (TPattern t) String
+data TPattern
+  = TPVariable Type String
+  | TPWildcard Type
+  | TPConstant TConstant
+  | TPAlias TPattern String
   | -- TODO: needs lowering (and rules on names in different branches) before it can be typed
-    -- TPOr t (TPattern t) (TPattern t)
-    TPVariant t ConstructorInfo (TPattern t)
+    -- TPOr TPattern TPattern
+    TPVariant NamedType ConstructorInfo TPattern
   | -- TODO: needs row types before it can be typed
-    TPPolymorphicVariant t String (TPattern t)
+    TPPolymorphicVariant Type String TPattern
   | -- #typ, matches any polymorphic variant tag in typ
-    TPType t Path
-  | TPTuple t [TPattern t]
-  | TPArray t [TPattern t]
+    TPType Type Path
+  | -- a tuple always has at least two elements
+    TPTuple TPattern TPattern [TPattern]
+  | -- element type, elements
+    TPArray Type [TPattern]
   | -- the trailing ; _ doesn't matter once the record type is known
     -- the FieldInfo is one of the record's fields, which lets us find all of them
-    TPRecord t FieldInfo [(Path, TPattern t)]
+    TPRecord NamedType FieldInfo [(Path, TPattern)]
   | -- TODO: needs lowering before it can be typed
-    -- TPRange t Char Char
-    TPLazy t (TPattern t)
-  | TPException t (TPattern t)
-  deriving (Show, Eq, Functor, Foldable, Traversable)
+    -- TPRange Char Char
+    TPLazy Type TPattern
+  | TPException Type TPattern
+  deriving (Show, Eq)
 
-data TDefinition t
+data TDefinition
   = TDefinitionType TypeDefinition
   | -- isRec, bindings
-    TDefinitionLet Bool [TLetBinding t]
-  | TDefinitionExpr (TExpr t)
-  deriving (Show, Eq, Functor, Foldable, Traversable)
+    TDefinitionLet Bool [TLetBinding]
+  | TDefinitionExpr TExpr
+  deriving (Show, Eq)
 
-newtype TProgram t = TProgram [TDefinition t]
-  deriving (Show, Eq, Functor, Foldable, Traversable)
+newtype TProgram = TProgram [TDefinition]
+  deriving (Show, Eq)
 
--- the type of an expression is the annotation on its outermost node
-exprAnnotation :: TExpr t -> t
-exprAnnotation e = case e of
-  TEConstant t _ -> t
-  TEVar t _ -> t
-  TEVariant t _ _ -> t
-  TETuple t _ _ _ -> t
-  TEArray t _ -> t
-  TERecord t _ _ -> t
-  TEApply t _ _ -> t
-  TEFieldAccess t _ _ -> t
-  TEFieldAssignment t _ _ _ -> t
-  TEIf t _ _ _ -> t
-  TEWhile t _ _ -> t
-  TEFor t _ _ _ _ _ -> t
-  TESequence t _ _ -> t
-  TEMatch t _ _ -> t
-  TEFunction t _ _ _ -> t
-  TETry t _ _ -> t
-  TELet t _ _ _ -> t
+namedType :: NamedType -> Type
+namedType (NamedType name args) = TCon name args
 
-patternAnnotation :: TPattern t -> t
-patternAnnotation p = case p of
-  TPVariable t _ -> t
-  TPWildcard t -> t
-  TPConstant t _ -> t
-  TPAlias t _ _ -> t
-  TPVariant t _ _ -> t
-  TPPolymorphicVariant t _ _ -> t
-  TPType t _ -> t
-  TPTuple t _ -> t
-  TPArray t _ -> t
-  TPRecord t _ _ -> t
-  TPLazy t _ -> t
-  TPException t _ -> t
+arrayType :: Type -> Type
+arrayType element = TCon (builtinTypeName "array") [element]
+
+constantType :: TConstant -> Type
+constantType constant = case constant of
+  TConstInt _ -> TInt
+  TConstDouble _ -> TFloat
+  TConstChar _ -> TChar
+  TConstString _ -> TString
+  TConstBool _ -> TBool
+  TConstUnit -> TUnit
+  TConstEmptyArray element -> arrayType element
+  TConstVariant _ ty -> namedType ty
+
+-- the type of an expression
+-- for TEApply, it is the result of the application,
+-- while for TEFunction it is the whole arrow type
+exprType :: TExpr -> Type
+exprType expression = case expression of
+  TEConstant constant -> constantType constant
+  TEVar ty _ -> ty
+  TEVariant ty _ _ -> namedType ty
+  TETuple first second rest -> TTuple (map exprType (first : second : rest))
+  TEArray element _ -> arrayType element
+  TERecord ty _ _ -> namedType ty
+  TEApply ty _ _ -> ty
+  TEFieldAccess ty _ _ -> ty
+  TEFieldAssignment {} -> TUnit
+  TEIf _ yes _ -> exprType yes
+  TEWhile _ _ -> TUnit
+  TEFor {} -> TUnit
+  TESequence _ second -> exprType second
+  TEMatch _ (TCase _ _ body :| _) -> exprType body
+  TEFunction parameter label _ (TCase _ _ body :| _) -> TArrow label parameter (exprType body)
+  TELet _ _ body -> exprType body
+
+patternType :: TPattern -> Type
+patternType pat = case pat of
+  TPVariable ty _ -> ty
+  TPWildcard ty -> ty
+  TPConstant constant -> constantType constant
+  TPAlias inner _ -> patternType inner
+  TPVariant ty _ _ -> namedType ty
+  TPPolymorphicVariant ty _ _ -> ty
+  TPType ty _ -> ty
+  TPTuple first second rest -> TTuple (map patternType (first : second : rest))
+  TPArray element _ -> arrayType element
+  TPRecord ty _ _ -> namedType ty
+  TPLazy ty _ -> ty
+  TPException ty _ -> ty
