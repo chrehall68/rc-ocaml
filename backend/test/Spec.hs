@@ -126,6 +126,31 @@ main = hspec $ describe "generateJasmin" $ do
   it "rejects recursive values other than functions" $
     compile "let rec x = 1" `shouldSatisfy` either (isInfixOf "other than functions") (const False)
 
+  it "compares ints with a long comparison and a branch" $
+    withCode (compile "let b = 1 < 2") $ \code ->
+      code `shouldContain` "  lcmp\n  iflt L0\n  iconst_0\n  goto L1\nL0:\n  iconst_1\nL1:\n"
+
+  it "treats nan as greater for < and as less for >" $ do
+    withCode (compile "let b = 1.0 < 2.0") $ \code -> code `shouldContain` "  dcmpg\n  iflt"
+    withCode (compile "let b = 1.0 > 2.0") $ \code -> code `shouldContain` "  dcmpl\n  ifgt"
+
+  it "compares strings by value with = and by identity with ==" $ do
+    withCode (compile "let b = \"a\" = \"b\"") $ \code -> code `shouldContain` "compareTo(Ljava/lang/String;)I\n  ifeq"
+    withCode (compile "let b = \"a\" == \"b\"") $ \code -> code `shouldContain` "  if_acmpeq"
+
+  it "rejects comparing polymorphic values" $
+    compile "let same x y = x = y" `shouldSatisfy` either (isInfixOf "comparing values") (const False)
+
+  it "skips the right operand of && and || when the left one decides" $ do
+    withCode (compile "let b = true && false") $ \code ->
+      code `shouldContain` "  iconst_1\n  ifeq L0\n  iconst_0\n  goto L1\nL0:\n  iconst_0\nL1:\n"
+    withCode (compile "let b = false || true") $ \code ->
+      code `shouldContain` "  iconst_0\n  ifne L0\n  iconst_1\n  goto L1\nL0:\n  iconst_1\nL1:\n"
+
+  it "negates a boolean" $
+    withCode (compile "let b = not true") $ \code ->
+      code `shouldContain` "  iconst_1\n  iconst_1\n  ixor\n"
+
   it "gives no field to a captured unit" $
     withCode (compile "let u = ();; let f x = u") $ \code ->
       code `shouldNotContain` ".field"

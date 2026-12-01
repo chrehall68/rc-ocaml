@@ -104,6 +104,7 @@ library backend
   import: warnings
   exposed-modules: Backend.Jasmin
   other-modules:
+    Backend.Jasmin.Builtin
     Backend.Jasmin.Code
     Backend.Jasmin.Emit
     Backend.Jasmin.Function

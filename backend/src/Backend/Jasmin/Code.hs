@@ -76,14 +76,22 @@ validateBytecode body = do
             Left ("JVM branch to " ++ target ++ " exceeds the 16-bit offset limit")
       _ -> Right ()
 
-    branches = ["ifeq", "ifgt", "iflt", "goto"]
+-- the instructions that jump to a label
+branches :: [String]
+branches =
+  ["goto"]
+    ++ ["if" ++ condition | condition <- conditions]
+    ++ ["if_icmp" ++ condition | condition <- conditions]
+    ++ ["if_acmpeq", "if_acmpne"]
+  where
+    conditions = ["eq", "ne", "lt", "le", "gt", "ge"]
 
 bytecodeSize :: String -> Either String Int
 bytecodeSize line
   | ":" `isSuffixOf` line = Right 0
   | otherwise = case words line of
       [op] | op `elem` oneByte -> Right 1
-      [op, _] | op `elem` ["ifeq", "ifgt", "iflt", "goto"] -> Right 3
+      [op, _] | op `elem` branches -> Right 3
       [op, slot] | op `elem` localAccess -> case readMaybe slot of
         Just n | n >= (0 :: Int) && n <= 65535 -> Right (if n <= 255 then 2 else 4)
         _ -> Left ("Invalid JVM local index " ++ slot)
@@ -95,6 +103,9 @@ bytecodeSize line
         "pop",
         "pop2",
         "lcmp",
+        "dcmpl",
+        "dcmpg",
+        "ixor",
         "ladd",
         "lsub",
         "lmul",

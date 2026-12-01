@@ -139,10 +139,8 @@ monomorphic = Forall Data.Set.empty
 polymorphicValues :: Data.Map.Map String TypeScheme
 polymorphicValues =
   let a = TypeVar (-1)
-   in Data.Map.fromList
-        [ ("<", Forall (Data.Set.singleton a) (TArrow NoLabel (TVar a) (TArrow NoLabel (TVar a) TBool))),
-          ("==", Forall (Data.Set.singleton a) (TArrow NoLabel (TVar a) (TArrow NoLabel (TVar a) TBool)))
-        ]
+      comparison = Forall (Data.Set.singleton a) (TArrow NoLabel (TVar a) (TArrow NoLabel (TVar a) TBool))
+   in Data.Map.fromList [(name, comparison) | name <- ["=", "<>", "<", ">", "<=", ">=", "==", "!="]]
 
 -- predefined identifiers / constructs
 -- TODO: maybe this should be dependency injected since
@@ -186,7 +184,11 @@ initialScope =
                 ("~-", TArrow NoLabel TInt TInt),
                 ("~+", TArrow NoLabel TInt TInt),
                 ("~-.", TArrow NoLabel TFloat TFloat),
-                ("~+.", TArrow NoLabel TFloat TFloat)
+                ("~+.", TArrow NoLabel TFloat TFloat),
+                -- boolean operators
+                ("&&", TArrow NoLabel TBool (TArrow NoLabel TBool TBool)),
+                ("||", TArrow NoLabel TBool (TArrow NoLabel TBool TBool)),
+                ("not", TArrow NoLabel TBool TBool)
               ],
       constructors =
         Data.Map.fromList [(constructorName c, c) | c <- listConstructors ++ optionConstructors],

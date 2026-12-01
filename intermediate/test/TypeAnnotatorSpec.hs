@@ -300,6 +300,22 @@ spec = do
     it "shares a named type variable within one definition" $
       infer "let f (x : 'a) (y : 'a) = (x + 1, y)\nlet r = f 1 \"s\"" `shouldSatisfy` isLeft'
 
+  describe "comparisons" $ do
+    it "types every comparison operator as a bool" $
+      mapM_
+        (\op -> typeOf "r" ("let r = 1 " ++ op ++ " 2") `shouldBe` Right TBool)
+        ["=", "<>", "<", ">", "<=", ">=", "==", "!="]
+    it "rejects comparing values of different types" $
+      infer "let r = 1 <= \"a\"" `shouldSatisfy` isLeft'
+
+  describe "boolean operators" $ do
+    it "types &&, || and not as bools" $
+      typeOf "r" "let r = not (true && false) || true" `shouldBe` Right TBool
+    it "rejects operands that aren't bools" $ do
+      infer "let r = 1 && true" `shouldSatisfy` isLeft'
+      infer "let r = false || 1" `shouldSatisfy` isLeft'
+      infer "let r = not 1" `shouldSatisfy` isLeft'
+
   describe "the typed ast" $ do
     it "gives a function its arrow type from the parameter and body" $ do
       TProgram defs <- either fail return (infer "let f x = x + 1")

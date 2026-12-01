@@ -1,5 +1,6 @@
 module Backend.Jasmin (generateJasmin) where
 
+import Backend.Jasmin.Builtin
 import Backend.Jasmin.Code
 import Backend.Jasmin.Emit
 import Backend.Jasmin.Function
@@ -8,6 +9,7 @@ import Control.Monad.State.Strict (lift, runStateT)
 import Data.Char (isAsciiLower, isAsciiUpper, isDigit, ord)
 import Data.List.NonEmpty (NonEmpty (..))
 import qualified Data.Map.Strict as Map
+import Data.Maybe (fromMaybe)
 import Frontend.Ast (Path (..))
 import Frontend.Tokens (IntLiteral (IntLiteral), IntRepresentation (Unspecified))
 import Intermediate.FreeVariables (CapturedTProgram (..))
@@ -127,7 +129,10 @@ emitExpr env expression = case expression of
       pure (access "load" 1 local)
     Nothing -> reject ("unbound or first-class value " ++ show name)
   TEVar _ _ -> reject "module-qualified values"
-  TEApply {} -> emitApply env expression
+  TEApply result function argument ->
+    fromMaybe
+      (emitCall emitExpected env result function argument)
+      (emitBuiltin emitExpected env expression)
   TELet recursive bindings body -> do
     (newEnv, bindingsCode) <- emitBindings env recursive bindings
     bodyCode <- emitExpr newEnv body
@@ -199,56 +204,6 @@ emitExpr env expression = case expression of
     closure <- emitClosure expression
     fillCode <- fillClosure env closure
     pure (createClosure closure <> fillCode)
-
-emitApply :: Env -> TExpr Captures -> Emit Code
-emitApply env application = case application of
-  TEApply result (TEApply _ (TEVar _ (Path Nothing name)) left) right
-    | Map.notMember name env,
-      Just (ty, opcode) <- Map.lookup name arithmetic -> do
-        requireType ty result
-        leftCode <- emitExpected env ty left
-        rightCode <- emitExpected env ty right
-        pure (leftCode <> rightCode <> instruction (-2) opcode <> normalizeInt ty)
-  TEApply result (TEVar _ (Path Nothing "print_endline")) argument
-    | Map.notMember "print_endline" env -> do
-        requireType TUnit result
-        code <- emitExpected env TString argument
-        pure $
-          instruction 1 "getstatic java/lang/System/out Ljava/io/PrintStream;"
-            <> code
-            <> instruction (-2) "invokevirtual java/io/PrintStream/println(Ljava/lang/String;)V"
-  TEApply result (TEVar _ (Path Nothing name)) argument
-    | Map.notMember name env,
-      Just (from, to, change, opcode) <- Map.lookup name conversions -> do
-        requireType to result
-        code <- emitExpected env from argument
-        pure (code <> instruction change opcode)
-  TEApply result function argument -> emitCall emitExpected env result function argument
-  _ -> reject "general function application"
-  where
-    arithmetic =
-      Map.fromList
-        [ ("+", (TInt, "ladd")),
-          ("-", (TInt, "lsub")),
-          ("*", (TInt, "lmul")),
-          ("/", (TInt, "ldiv")),
-          ("+.", (TFloat, "dadd")),
-          ("-.", (TFloat, "dsub")),
-          ("*.", (TFloat, "dmul")),
-          ("/.", (TFloat, "ddiv"))
-        ]
-    normalizeInt TInt =
-      instruction 1 "iconst_1"
-        <> instruction (-1) "lshl"
-        <> instruction 1 "iconst_1"
-        <> instruction (-1) "lshr"
-    normalizeInt _ = mempty
-    conversions =
-      Map.fromList
-        [ ("string_of_int", (TInt, TString, -1, "invokestatic java/lang/Long/toString(J)Ljava/lang/String;")),
-          ("string_of_bool", (TBool, TString, 0, "invokestatic java/lang/Boolean/toString(Z)Ljava/lang/String;")),
-          ("float_of_int", (TInt, TFloat, 0, "l2d"))
-        ]
 
 emitConstant :: TConstant -> Emit Code
 emitConstant constant = case constant of
