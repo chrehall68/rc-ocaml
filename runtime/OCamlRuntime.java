@@ -119,6 +119,101 @@ public final class OCamlRuntime {
         return line.toString(StandardCharsets.UTF_8);
     }
 
+    // Comparisons for operands whose type isn't known when compiling. A value's
+    // class says what it is: unit is null, int is a Long, float is a Double,
+    // arrays are Object[], and anything else is a function.
+
+    public static boolean equal(Object a, Object b) {
+        return order(a, b) == 0;
+    }
+
+    public static boolean notEqual(Object a, Object b) {
+        return !equal(a, b);
+    }
+
+    public static boolean lessThan(Object a, Object b) {
+        return order(a, b) == -1;
+    }
+
+    public static boolean greaterThan(Object a, Object b) {
+        return order(a, b) == 1;
+    }
+
+    public static boolean lessOrEqual(Object a, Object b) {
+        int order = order(a, b);
+        return order == -1 || order == 0;
+    }
+
+    public static boolean greaterOrEqual(Object a, Object b) {
+        int order = order(a, b);
+        return order == 0 || order == 1;
+    }
+
+    // == compares identities. OCaml's ints, bools and chars aren't references, so
+    // they compare by value even though they're boxed here. Floats do too, to
+    // match what compiled code does when it knows the type.
+    public static boolean same(Object a, Object b) {
+        if (a instanceof Long || a instanceof Boolean || a instanceof Character || a instanceof Double)
+            return equal(a, b);
+        return a == b;
+    }
+
+    public static boolean notSame(Object a, Object b) {
+        return !same(a, b);
+    }
+
+    // the result of order when neither value is less, greater or equal (nan)
+    private static final int UNORDERED = 2;
+
+    // -1, 0, 1 or UNORDERED. Both values must have the same OCaml type.
+    private static int order(Object a, Object b) {
+        if (a == null)
+            return 0;
+        if (a instanceof Long x)
+            return Integer.signum(Long.compare(x, (Long) b));
+        if (a instanceof Double) {
+            // unlike Double.compare, these treat nan and -0.0 like OCaml does
+            double x = (Double) a;
+            double y = (Double) b;
+            return x < y ? -1 : x > y ? 1 : x == y ? 0 : UNORDERED;
+        }
+        if (a instanceof Boolean x)
+            return Integer.signum(Boolean.compare(x, (Boolean) b));
+        if (a instanceof Character x)
+            return Integer.signum(Character.compare(x, (Character) b));
+        if (a instanceof String x)
+            return compareStrings(x, (String) b);
+        if (a instanceof Object[] x)
+            return orderArrays(x, (Object[]) b);
+        throw new IllegalArgumentException("compare: functional value");
+    }
+
+    // shorter arrays come first, then elements decide
+    private static int orderArrays(Object[] a, Object[] b) {
+        if (a.length != b.length)
+            return Integer.signum(Integer.compare(a.length, b.length));
+        for (int i = 0; i < a.length; i++) {
+            int order = order(a[i], b[i]);
+            if (order != 0)
+                return order;
+        }
+        return 0;
+    }
+
+    // OCaml orders strings by their UTF-8 bytes, which is the same as ordering by
+    // code points. String.compareTo orders by UTF-16 units, which differs.
+    public static int compareStrings(String a, String b) {
+        int i = 0;
+        while (i < a.length() && i < b.length()) {
+            int x = a.codePointAt(i);
+            int y = b.codePointAt(i);
+            if (x != y)
+                return x < y ? -1 : 1;
+            i += Character.charCount(x);
+        }
+        return Integer.signum(Integer.compare(a.length(), b.length()));
+    }
+
     private static IllegalArgumentException failure(String function, String text) {
         return new IllegalArgumentException(function + ": \"" + text + "\"");
     }

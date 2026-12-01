@@ -93,7 +93,8 @@ emitPrintLine compile env argument = do
       <> instruction (-2) "invokevirtual java/io/PrintStream/println(Ljava/lang/String;)V"
 
 -- = and <> compare values, while == and != compare identities,
--- which only differs for strings, arrays and functions here.
+-- which only differs for strings, arrays and functions here. Types that can't be
+-- compared inline are handled by runtime/OCamlRuntime.java.
 data Comparison
   = Equal
   | NotEqual
@@ -116,6 +117,18 @@ condition comparison = case comparison of
   GreaterEqual -> "ge"
   Same -> "eq"
   NotSame -> "ne"
+
+-- the method of the runtime that does the comparison on objects
+runtimeMethod :: Comparison -> String
+runtimeMethod comparison = case comparison of
+  Equal -> "equal"
+  NotEqual -> "notEqual"
+  Less -> "lessThan"
+  Greater -> "greaterThan"
+  LessEqual -> "lessOrEqual"
+  GreaterEqual -> "greaterOrEqual"
+  Same -> "same"
+  NotSame -> "notSame"
 
 -- Evaluate both operands, and leave a boolean on the stack.
 emitComparison :: Compile -> Env -> Comparison -> TExpr Captures -> TExpr Captures -> Emit Code
@@ -140,13 +153,16 @@ emitComparison compile env comparison left right = do
     TString
       | identity -> branch operands (-2) ("if_acmp" ++ condition comparison)
       | otherwise -> do
-          let compareTo = instruction (-1) "invokevirtual java/lang/String/compareTo(Ljava/lang/String;)I"
+          let compareTo = instruction (-1) "invokestatic OCamlRuntime/compareStrings(Ljava/lang/String;Ljava/lang/String;)I"
           branch (operands <> compareTo) (-1) ("if" ++ condition comparison)
     TArrow {} | identity -> branch operands (-2) ("if_acmp" ++ condition comparison)
     TCon name [_]
       | identity && name == builtinTypeName "array" -> branch operands (-2) ("if_acmp" ++ condition comparison)
-    -- this includes polymorphic operands, whose type isn't known here
-    _ -> reject ("comparing values of type " ++ show ty)
+    -- this includes polymorphic operands, whose type isn't known here. All of
+    -- these types are objects already, so they don't need boxing.
+    _ -> do
+      let signature = runtimeMethod comparison ++ "(Ljava/lang/Object;Ljava/lang/Object;)Z"
+      pure (operands <> instruction (-1) ("invokestatic OCamlRuntime/" ++ signature))
   where
     identity = comparison `elem` [Same, NotSame]
 

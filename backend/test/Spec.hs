@@ -136,11 +136,13 @@ main = hspec $ describe "generateJasmin" $ do
     withCode (compile "let b = 1.0 > 2.0") $ \code -> code `shouldContain` "  dcmpl\n  ifgt"
 
   it "compares strings by value with = and by identity with ==" $ do
-    withCode (compile "let b = \"a\" = \"b\"") $ \code -> code `shouldContain` "compareTo(Ljava/lang/String;)I\n  ifeq"
+    withCode (compile "let b = \"a\" = \"b\"") $ \code -> code `shouldContain` "OCamlRuntime/compareStrings(Ljava/lang/String;Ljava/lang/String;)I\n  ifeq"
     withCode (compile "let b = \"a\" == \"b\"") $ \code -> code `shouldContain` "  if_acmpeq"
 
-  it "rejects comparing polymorphic values" $
-    compile "let same x y = x = y" `shouldSatisfy` either (isInfixOf "comparing values") (const False)
+  it "compares polymorphic values at run time" $
+    withCode (compile "let same x y = x = y;; let less x y = x < y") $ \code -> do
+      code `shouldContain` "  invokestatic OCamlRuntime/equal(Ljava/lang/Object;Ljava/lang/Object;)Z\n"
+      code `shouldContain` "  invokestatic OCamlRuntime/lessThan(Ljava/lang/Object;Ljava/lang/Object;)Z\n"
 
   it "skips the right operand of && and || when the left one decides" $ do
     withCode (compile "let b = true && false") $ \code ->
