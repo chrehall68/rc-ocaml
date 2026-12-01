@@ -1,5 +1,5 @@
 {
-module Frontend.Lexer (alexScanTokens)  where
+module Frontend.Lexer (alexScanTokens, alexScanTokensRecovering)  where
 import Frontend.Tokens
 import Data.Array
 import Data.Char
@@ -375,7 +375,14 @@ scanToken = do
 
 -- driver
 alexScanTokens :: String -> Either String [Token]
-alexScanTokens source = 
+alexScanTokens source =
+  case alexScanTokensRecovering source of
+    ([], tokens) -> Right tokens
+    (errors, _) -> Left (unlines errors)
+
+-- Keep an invalid marker at each error so recovery cannot join adjacent tokens.
+alexScanTokensRecovering :: String -> ([String], [Token])
+alexScanTokensRecovering source =
   -- loop will return [String] [Token]
   -- where [String] is the list of errors
   let loop = do
@@ -384,16 +391,13 @@ alexScanTokens source =
           NormalDriverResult v -> do
             (errors, tokens) <- loop
             case v of
-              Left err -> return (err : errors, tokens)
+              Left err -> return (err : errors, TokenInvalid : tokens)
               Right t  -> return (errors, t : tokens)
           EndOfInputDriverResult v -> 
             case v of
-              Just err -> return ([err], [])
+              Just err -> return ([err], [TokenInvalid])
               Nothing  -> return ([], [])
   in case runAlex source loop of
     Left _ -> error "unreachable"
-    Right (errors, tokens) ->
-      case errors of
-        [] -> Right tokens
-        _  -> Left (unlines errors)
+    Right result -> result
 }

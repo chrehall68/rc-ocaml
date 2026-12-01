@@ -17,7 +17,8 @@ data IntLiteral = IntLiteral
   deriving (Show, Eq)
 
 data Token
-  = TokenCapitalizedIdentifier String
+  = TokenInvalid
+  | TokenCapitalizedIdentifier String
   | TokenLowercaseIdentifier String
   | TokenInt IntLiteral
   | TokenDouble Double

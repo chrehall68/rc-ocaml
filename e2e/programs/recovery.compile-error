@@ -1,0 +1,4 @@
+Unexpected token
+Parse error on TokenRParen
+Cannot unify types TBool and TInt
+Pattern matching not exhaustive.

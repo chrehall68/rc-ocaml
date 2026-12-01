@@ -1,8 +1,8 @@
-module Intermediate.TypeAnnotator (lowerAndInfer) where
+module Intermediate.TypeAnnotator (lowerAndInfer, lowerAndInferRecovering) where
 
 import Control.Monad (forM, forM_, when)
 import Control.Monad.Except (ExceptT, catchError, liftEither, runExceptT, throwError)
-import Control.Monad.State (State, evalState, gets, modify, runState, state)
+import Control.Monad.State (State, evalState, get, gets, modify, put, runState, state)
 import Data.Either (isRight, partitionEithers)
 import Data.Foldable (foldrM)
 import Data.List (nub, partition, (\\))
@@ -34,19 +34,29 @@ liftTypes m = state $ \s ->
 
 -- lower the parsed ast to our lower representation, and add types where possible
 lowerAndInfer :: Ast.Program -> OrError (Typed.TProgram ())
-lowerAndInfer (Ast.Program _interface (Ast.UnitImplementation (implementation))) =
+lowerAndInfer program =
+  case lowerAndInferRecovering program of
+    ([], result) -> result
+    (errors, result) -> Left $ unlines (errors ++ either (: []) (const []) result)
+
+-- A failed item must not leave bindings or type-variable mutations behind.
+lowerAndInferRecovering :: Ast.Program -> ([String], OrError (Typed.TProgram ()))
+lowerAndInferRecovering (Ast.Program _interface (Ast.UnitImplementation (implementation))) =
   -- ignore interface for now, then just translate implementation
   let items = case implementation of
         Just (Ast.ModuleItems moduleItems) -> moduleItems
         Nothing -> []
       inferState = InferState {symbolTable = SymTab.empty, typeState = initialTypeVarState, namedTypeVars = Data.Map.empty}
-      (results, finalState) = runState (mapM (runExceptT . lowerDefinitionOrExpr) items) inferState
+      runItem item = do
+        saved <- get
+        result <- runExceptT (lowerDefinitionOrExpr item)
+        case result of
+          Left _ -> put saved
+          Right _ -> pure ()
+        pure result
+      (results, finalState) = runState (mapM runItem items) inferState
       (lefts, rights) = partitionEithers results
-   in case lefts of
-        [] ->
-          -- finalize any annotations
-          tighten $ evalState (traverse resolveType (TProgram rights)) (typeState finalState)
-        errors -> Left $ unlines errors
+   in (lefts, tighten $ evalState (traverse resolveType (TProgram rights)) (typeState finalState))
 
 lowerDefinitionOrExpr :: Ast.DefinitionOrExpr -> LowerAndInferM (TDefinition Type)
 lowerDefinitionOrExpr defOrExpr = do

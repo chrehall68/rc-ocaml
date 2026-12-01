@@ -2,8 +2,8 @@ module ParserSpec (spec) where
 
 import Data.List.NonEmpty (fromList)
 import Frontend.Ast
-import Frontend.Lexer (alexScanTokens)
-import Frontend.Parser (parse)
+import Frontend.Lexer (alexScanTokens, alexScanTokensRecovering)
+import Frontend.Parser (parse, parseRecovering)
 import Frontend.Tokens
 import Test.Hspec
 
@@ -52,6 +52,38 @@ intPat v = PatternConstant (ConstantInt (IntLiteral {Frontend.Tokens.value = v, 
 
 spec :: Spec
 spec = do
+  describe "top-level error recovery" $ do
+    it "retains valid definitions around multiple syntax errors" $ do
+      let (_, tokens) = alexScanTokensRecovering "let a = 1\nlet b = )\nlet c = 2\nlet d = )\nlet e = 3"
+          (errors, program) = parseRecovering tokens
+      length errors `shouldBe` 2
+      Right program `shouldBe` parseSource "let a = 1\nlet c = 2\nlet e = 3"
+    it "discards an item containing an invalid token without a duplicate parse error" $ do
+      let (lexErrors, tokens) = alexScanTokensRecovering "let a = 1\nlet b = \\ 2\nlet c = 3"
+          (errors, program) = parseRecovering tokens
+      length lexErrors `shouldBe` 1
+      errors `shouldBe` []
+      Right program `shouldBe` parseSource "let a = 1\nlet c = 3"
+    it "resumes at a separator after an unmatched delimiter" $ do
+      let (_, tokens) = alexScanTokensRecovering "let x = ( ;; let y = 2"
+          (errors, program) = parseRecovering tokens
+      length errors `shouldBe` 1
+      Right program `shouldBe` parseSource "let y = 2"
+    it "does not split a valid nested let expression" $ do
+      let input = "let a = let b = 1 in b\nlet c = 2"
+          (_, tokens) = alexScanTokensRecovering input
+          (errors, program) = parseRecovering tokens
+      errors `shouldBe` []
+      Right program `shouldBe` parseSource input
+    it "skips a nested let while recovering from an earlier syntax error" $ do
+      let (_, tokens) = alexScanTokensRecovering "let bad = if true then ) else let local = 1 in local\nlet good = 2"
+          (errors, program) = parseRecovering tokens
+      length errors `shouldBe` 1
+      Right program `shouldBe` parseSource "let good = 2"
+    it "terminates after an error at end of input" $ do
+      let (_, tokens) = alexScanTokensRecovering "let x ="
+      fst (parseRecovering tokens) `shouldBe` ["Parse error at end of input"]
+
   describe "programs" $ do
     it "parses an empty program" $
       parseSource "" `shouldBe` Right (Program UnitInterface (UnitImplementation Nothing))
