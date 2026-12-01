@@ -13,6 +13,7 @@ import qualified Data.Map.Strict as Map
 import Frontend.Ast (Path (..))
 import Frontend.Tokens (IntLiteral (IntLiteral), IntRepresentation (Unspecified))
 import Intermediate.FreeVariables (CapturedTProgram (..))
+import Intermediate.SymbolTable (ConstructorInfo (..))
 import Intermediate.Type (ArgLabel (..), Type (..))
 import Intermediate.TypedAst
 import Numeric (showHex)
@@ -202,30 +203,13 @@ emitExpr env expression = case expression of
         <> store counter
         <> instruction 0 ("goto " ++ start)
         <> label end
-  TEVariant {} -> reject "variants"
+  -- a constructor's argument is its only field, even when it's a tuple
+  TEVariant _ info argument ->
+    emitObject (constructorTag info) [emitBoxed env argument]
   -- TEPolymorphicVariant {} -> reject "polymorphic variants"
-  TETuple a b rest -> do
-    -- need an object array for everything
-    let createArray =
-          instruction 1 ("ldc " ++ show (2 + length rest))
-            <> instruction 0 "anewarray java/lang/Object"
-    -- assumes array is on top of stack
-    let setArrayEl idx expr = do
-          valueCode <- emitExpr env expr
-          boxCode <- box (exprType expr)
-          pure $
-            instruction 1 "dup"
-              <> instruction 1 ("ldc " ++ show (idx :: Int)) -- push idx
-              <> valueCode
-              <> boxCode
-              <> instruction (-3) "aastore"
-    assignArrayCode <- mconcat <$> mapM (uncurry setArrayEl) (zip [0 ..] (a : b : rest))
-    -- then just need to load the variant type and create the object
-    let loadVariantType = instruction 1 "ldc -1"
-    let createOcamlObject = instruction 1 "new OCamlObject" <> instruction 1 "dup"
-    let constr = instruction (-3) "invokespecial OCamlObject/<init>(I[Ljava/lang/Object;)V"
-    -- the constructor takes the variantId first, then the fields
-    pure (createOcamlObject <> loadVariantType <> createArray <> assignArrayCode <> constr)
+  -- tuples don't have constructors, so their variantId is unused
+  TETuple first second rest ->
+    emitObject (-1) (map (emitBoxed env) (first : second : rest))
   TEArray {} -> reject "nonempty arrays"
   TERecord {} -> reject "records"
   TEFieldAccess {} -> reject "record field access"
@@ -235,6 +219,36 @@ emitExpr env expression = case expression of
     closure <- emitClosure expression
     fillCode <- fillClosure env closure
     pure (createClosure closure <> fillCode)
+
+-- an expression's value as an object
+emitBoxed :: Env -> TExpr Captures -> Emit Code
+emitBoxed env expression = do
+  code <- emitExpr env expression
+  boxCode <- box (exprType expression)
+  pure (code <> boxCode)
+
+-- Create an OCamlObject, where each of the fields leaves one object on the stack
+emitObject :: Int -> [Emit Code] -> Emit Code
+emitObject variantId fields = do
+  assignments <- mapM assign (zip [0 ..] fields)
+  pure $
+    instruction 1 "new OCamlObject"
+      <> instruction 1 "dup"
+      -- the constructor takes the variantId first, then the fields
+      <> instruction 1 ("ldc " ++ show variantId)
+      <> instruction 1 ("ldc " ++ show (length fields))
+      <> instruction 0 "anewarray java/lang/Object"
+      <> mconcat assignments
+      <> instruction (-3) "invokespecial OCamlObject/<init>(I[Ljava/lang/Object;)V"
+  where
+    -- the array is on top of the stack, and stays there
+    assign (index, field) = do
+      fieldCode <- field
+      pure $
+        instruction 1 "dup"
+          <> instruction 1 ("ldc " ++ show (index :: Int))
+          <> fieldCode
+          <> instruction (-3) "aastore"
 
 emitConstant :: TConstant -> Emit Code
 emitConstant constant = case constant of
@@ -264,7 +278,8 @@ emitConstant constant = case constant of
   --   TCon "list" [_] -> pure (instruction 1 "aconst_null")
   --   _ -> reject ("empty list with type " ++ show ty)
   TConstEmptyArray _ -> pure (instruction 1 "iconst_0" <> instruction 0 "anewarray java/lang/Object")
-  TConstVariant _ _ -> reject "variant constants"
+  -- constant constructors have no fields
+  TConstVariant info _ -> emitObject (constructorTag info) []
   where
     literal slots operand = do
       let opcode = if slots == 2 then "ldc2_w " else "ldc "
