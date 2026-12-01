@@ -13,7 +13,7 @@ import Intermediate.Builtin (BinaryOp (Add), UnaryOp (Not))
 import Intermediate.SymbolTable (ConstructorInfo (..), Sibling (..), TypeInfo (..))
 import qualified Intermediate.SymbolTable as SymTab
 import Intermediate.Type
-import Intermediate.TypeAnnotator (lowerAndInfer)
+import Intermediate.TypeAnnotator (lowerAndInfer, lowerAndInferRecovering)
 import Intermediate.TypedAst
 import Test.Hspec
 
@@ -72,6 +72,23 @@ isLeft' _ = False
 
 spec :: Spec
 spec = do
+  describe "type recovery" $ do
+    it "rolls back type constraints from a failed top-level item" $ do
+      let source = "let id x = x\nlet f = id id\nlet bad = (f 1, true + 1)\nlet good = f true"
+      case alexScanTokens source >>= parse of
+        Left err -> expectationFailure err
+        Right ast -> do
+          let (errors, result) = lowerAndInferRecovering ast
+          length errors `shouldBe` 1
+          result `shouldSatisfy` either (const False) (const True)
+    it "discards partially registered types after an error" $ do
+      let source = "type t = A of missing\nlet x = A 1"
+      case alexScanTokens source >>= parse of
+        Left err -> expectationFailure err
+        Right ast -> do
+          let (errors, _) = lowerAndInferRecovering ast
+          length errors `shouldBe` 2
+          errors `shouldSatisfy` any (isInfixOf "No constructor definition found")
   describe "basic expressions" $ do
     it "types arithmetic" $
       typeOf "x" "let x = 1 + 2" `shouldBe` Right TInt
