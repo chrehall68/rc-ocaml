@@ -3,11 +3,11 @@ module Main (main) where
 import Backend.Jasmin (generateJasmin)
 import Control.Monad (forM, unless)
 import Data.Char (toUpper)
-import Frontend.Lexer (alexScanTokens)
-import Frontend.Parser (parse)
+import Frontend.Lexer (alexScanTokensRecovering)
+import Frontend.Parser (parseRecovering)
 import Intermediate.FreeVariables (annotateCaptures)
 import Intermediate.MatchChecker (checkExhaustiveness)
-import Intermediate.TypeAnnotator (lowerAndInfer)
+import Intermediate.TypeAnnotator (lowerAndInferRecovering)
 import System.Directory (createDirectoryIfMissing)
 import System.Environment (getArgs, getProgName)
 import System.Exit (ExitCode (..), exitFailure, exitWith)
@@ -48,13 +48,13 @@ compileFile inputFile = do
         [] -> error "impossible"
         fstChar : rest -> toUpper fstChar : rest
   source <- readFile inputFile
-  tokens <- orExit $ alexScanTokens source
-  -- print tokens
-  ast <- orExit $ parse tokens
-  -- print ast
-  typedAst <- orExit $ lowerAndInfer ast
-  -- print typedAst
-  matchCheckedAst <- orExit $ checkExhaustiveness typedAst
+  let (lexErrors, tokens) = alexScanTokensRecovering source
+      (parseErrors, ast) = parseRecovering tokens
+      (typeErrors, typedResult) = lowerAndInferRecovering ast
+      matchResult = typedResult >>= checkExhaustiveness
+      diagnostics = lexErrors ++ parseErrors ++ typeErrors ++ either (: []) (const []) matchResult
+  unless (null diagnostics) $ failWith (unlines diagnostics)
+  matchCheckedAst <- orExit matchResult
   classes <- orExit $ generateJasmin outputName (annotateCaptures matchCheckedAst)
   createDirectoryIfMissing True outputDirectory
   jasminFiles <- forM classes $ \(className, jasminCode) -> do

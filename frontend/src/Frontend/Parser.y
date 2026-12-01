@@ -14,8 +14,8 @@ import qualified Data.List.NonEmpty  as NonEmpty
 }
 
 %monad { ParseResult } { (>>=) } { return }
-%name parse Program
-%name parsePattern Pattern
+%name parseRaw Program
+%name parsePatternRaw Pattern
 %tokentype { Token }
 %error { parseError }
 %expect 0
@@ -737,11 +737,79 @@ UnitImplementation : opt(ModuleItems)         { UnitImplementation $1 }
 
 {
 
-type ParseResult a = Either String a
--- TODO - recover from errors
--- see https://haskell-happy.readthedocs.io/en/latest/using.html#handling-parse-errors
+type ParseResult a = Either [Token] a
 parseError :: [Token] -> ParseResult a
-parseError t = Left ("Parse error on " ++ (show t))
+parseError = Left
+
+parse :: [Token] -> Either String Program
+parse = either (Left . renderParseError) Right . parseRaw
+
+parsePattern :: [Token] -> Either String Pattern
+parsePattern = either (Left . renderParseError) Right . parsePatternRaw
+
+renderParseError :: [Token] -> String
+renderParseError ts = "Parse error on " ++ show ts
+
+-- Preserve complete items before an error, then resume at a possible module
+-- item boundary. Delimiters prevent synchronization inside nested constructs.
+parseRecovering :: [Token] -> ([String], Program)
+parseRecovering tokens =
+  let (errors, items) = recover tokens
+      implementation = if null items then Nothing else Just (ModuleItems items)
+  in (errors, Program UnitInterface (UnitImplementation implementation))
+  where
+    itemsOf (Program _ (UnitImplementation Nothing)) = []
+    itemsOf (Program _ (UnitImplementation (Just (ModuleItems items))) ) = items
+
+    recover [] = ([], [])
+    recover ts = case parseRaw ts of
+      Right program -> ([], itemsOf program)
+      Left remaining ->
+        let errorIndex = length ts - length remaining
+            boundaries = itemBoundaries ts
+            prefixes = [(n, p) | n <- boundaries, n > 0, n <= errorIndex,
+                                  Right p <- [parseRaw (take n ts)]]
+            (start, good) = case reverse prefixes of
+              (n, p) : _ -> (n, itemsOf p)
+              [] -> (0, [])
+            next = [n | n <- boundaries, n > start, n >= errorIndex]
+            diagnostic = case remaining of
+              TokenInvalid : _ -> []
+              [] -> ["Parse error at end of input"]
+              tok : _ -> ["Parse error on " ++ show tok]
+            (moreErrors, moreItems) = case next of
+              n : _ -> recover (drop n ts)
+              [] -> ([], [])
+        in (diagnostic ++ moreErrors, good ++ moreItems)
+
+-- The grammar accepts adjacent definitions without ;;. A definition starter
+-- outside delimiters is a candidate; the parser validates retained prefixes.
+itemBoundaries :: [Token] -> [Int]
+itemBoundaries = go 0 0 Nothing
+  where
+    go _ _ _ [] = []
+    go index depth previous (tok : rest) =
+      let startsExpression = previous `elem` map Just
+            [TokenEq, TokenArrow, TokenIn, TokenThen, TokenElse, TokenDo,
+             TokenSemi, TokenComma, TokenPipe, TokenLeftArrow]
+          boundary = tok == TokenSemiSemi ||
+            (depth == 0 && (tok == TokenType || (tok == TokenLet && not startsExpression)))
+          depth' = case tok of
+            TokenSemiSemi -> 0
+            TokenLParen -> depth + 1
+            TokenLBracket -> depth + 1
+            TokenLBracketPipe -> depth + 1
+            TokenLBrace -> depth + 1
+            TokenBegin -> depth + 1
+            TokenDo -> depth + 1
+            TokenRParen -> max 0 (depth - 1)
+            TokenRBracket -> max 0 (depth - 1)
+            TokenPipeRBracket -> max 0 (depth - 1)
+            TokenRBrace -> max 0 (depth - 1)
+            TokenEnd -> max 0 (depth - 1)
+            TokenDone -> max 0 (depth - 1)
+            _ -> depth
+      in (if boundary then [index] else []) ++ go (index + 1) depth' (Just tok) rest
 
 appendModule :: ModulePath -> String -> ModulePath
 appendModule (ModulePath ms) m = ModulePath (ms ++ [m])

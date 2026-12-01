@@ -62,6 +62,7 @@ testProgram name = do
     Just message -> do
       compileExit `shouldNotBe` ExitSuccess
       compileMessages `shouldContainLines` message
+      doesDirectoryExist (directory </> "out") `shouldReturn` False
     Nothing -> do
       unless (compileExit == ExitSuccess) $
         expectationFailure ("compiling failed:\n" ++ compileMessages)
