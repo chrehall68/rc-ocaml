@@ -35,8 +35,8 @@ annotateCaptures (ExhaustiveTProgram (TProgram definitions)) =
       TDefinitionExpr e -> TDefinitionExpr (snd (annotate scope e)) : go scope rest
 
 -- an annotated node, along with the free variables found in it: the unqualified
--- value names that it uses but doesn't bind. These include operators and
--- predefined functions, since they are ordinary variables in the typed AST.
+-- value names that it uses but doesn't bind. Builtins aren't variables, so
+-- they're never included.
 -- since it's Applicative, haskell automatically takes the union of the sets as nodes are
 -- combined, so only the places that bind names have to deal with the sets.
 type Free a = (Set.Set String, a)
@@ -51,6 +51,7 @@ annotate scope expression = case expression of
   TEConstant constant -> pure (TEConstant constant)
   TEVar ty path@(Path Nothing name) -> (Set.singleton name, TEVar ty path)
   TEVar ty path -> pure (TEVar ty path)
+  TEBuiltin builtin -> TEBuiltin <$> traverse go builtin
   TEVariant ty constructor argument -> TEVariant ty constructor <$> go argument
   TETuple first second rest -> TETuple <$> go first <*> go second <*> traverse go rest
   TEArray ty elements -> TEArray ty <$> traverse go elements
@@ -77,7 +78,7 @@ annotate scope expression = case expression of
         (inCases, cases') = traverse goCase cases
         free = inDefault <> inCases
         -- the captures are the free variables that are bound outside the
-        -- function, which leaves out predefined functions
+        -- function
         captures = Map.toList (Map.restrictKeys scope free)
      in (free, TEFunction captures ty label defaultValue' cases')
   TELet recursive bindings body ->

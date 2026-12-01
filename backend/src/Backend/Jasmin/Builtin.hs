@@ -4,82 +4,85 @@ module Backend.Jasmin.Builtin (emitBuiltin) where
 
 import Backend.Jasmin.Code
 import Backend.Jasmin.Emit
-import qualified Data.Map.Strict as Map
-import Frontend.Ast (Path (..))
+import qualified Intermediate.Builtin as Op
 import Intermediate.Type (Type (..), builtinTypeName)
 import Intermediate.TypedAst
 
--- returns Nothing if this isn't the application of a builtin to all of its arguments.
-emitBuiltin :: Compile -> Env -> TExpr Captures -> Maybe (Emit Code)
-emitBuiltin compile env application = case application of
-  -- make sure it's actually a call to the builtin and not to something
-  -- shadowing the builtin
-  TEApply result (TEApply _ (TEVar _ (Path Nothing name)) left) right
-    | Map.notMember name env -> binaryBuiltin compile env name result left right
-  TEApply result (TEVar _ (Path Nothing name)) argument
-    | Map.notMember name env -> unaryBuiltin compile env name result argument
-  _ -> Nothing
+emitBuiltin :: Compile -> Env -> Builtin (TExpr Captures) -> Emit Code
+emitBuiltin compile env builtin = case builtin of
+  Unary op argument -> emitUnary compile env op argument
+  Binary op left right -> emitBinary compile env op left right
 
-binaryBuiltin :: Compile -> Env -> String -> Type -> TExpr Captures -> TExpr Captures -> Maybe (Emit Code)
-binaryBuiltin compile env name result left right
-  | Just (ty, opcode) <- Map.lookup name arithmetic =
-      returning ty $ emitArithmetic compile env ty opcode left right
-  | Just comparison <- Map.lookup name comparisons =
-      returning TBool $ emitComparison compile env comparison left right
-  | name == "&&" = returning TBool $ emitAnd compile env left right
-  | name == "||" = returning TBool $ emitOr compile env left right
-  | otherwise = Nothing
+emitUnary :: Compile -> Env -> Op.UnaryOp -> TExpr Captures -> Emit Code
+emitUnary compile env op argument = case op of
+  Op.Not -> emitNot compile env argument
+  Op.PrintLine -> emitPrintLine compile env argument
+  Op.StringOfInt -> convert (-1) "invokestatic java/lang/Long/toString(J)Ljava/lang/String;"
+  Op.StringOfBool -> convert 0 "invokestatic java/lang/Boolean/toString(Z)Ljava/lang/String;"
+  Op.FloatOfInt -> convert 0 "l2d"
+  -- negating the smallest int overflows, so it needs to wrap like arithmetic
+  Op.Negate -> apply (instruction 0 "lneg" <> normalizeInt TInt)
+  Op.Identity -> apply mempty
+  Op.NegateFloat -> convert 0 "dneg"
+  Op.IdentityFloat -> apply mempty
+  Op.StringOfFloat -> runtime (-1) "stringOfFloat(D)Ljava/lang/String;"
+  Op.IntOfString -> runtime 1 "intOfString(Ljava/lang/String;)J"
+  Op.IntOfFloat -> apply (instruction 0 "d2l" <> normalizeInt TInt)
+  Op.FloatOfString -> runtime 1 "floatOfString(Ljava/lang/String;)D"
+  Op.BoolOfString -> runtime 0 "boolOfString(Ljava/lang/String;)Z"
+  -- the unit argument leaves nothing on the stack
+  Op.ReadLine -> runtime 1 "readLine()Ljava/lang/String;"
   where
-    returning ty emit = Just (requireType ty result >> emit)
+    (_, argumentType, _) = Op.unarySignature op
+    -- run the code on the argument
+    apply after = do
+      code <- compile env argumentType argument
+      pure (code <> after)
+    -- change is the change in stack height from the instruction
+    convert change opcode = apply (instruction change opcode)
+    -- call a method of runtime/OCamlRuntime.java
+    runtime change signature = convert change ("invokestatic OCamlRuntime/" ++ signature)
 
-unaryBuiltin :: Compile -> Env -> String -> Type -> TExpr Captures -> Maybe (Emit Code)
-unaryBuiltin compile env name result argument
-  | name == "not" = returning TBool $ emitNot compile env argument
-  | name == "print_endline" = returning TUnit $ emitPrintLine compile env argument
-  | Just (from, to, change, opcode) <- Map.lookup name conversions =
-      returning to $ do
-        code <- compile env from argument
-        pure (code <> instruction change opcode)
-  | otherwise = Nothing
+emitBinary :: Compile -> Env -> Op.BinaryOp -> TExpr Captures -> TExpr Captures -> Emit Code
+emitBinary compile env op left right = case op of
+  Op.Add -> arithmetic TInt "ladd"
+  Op.Subtract -> arithmetic TInt "lsub"
+  Op.Multiply -> arithmetic TInt "lmul"
+  Op.Divide -> arithmetic TInt "ldiv"
+  Op.AddFloat -> arithmetic TFloat "dadd"
+  Op.SubtractFloat -> arithmetic TFloat "dsub"
+  Op.MultiplyFloat -> arithmetic TFloat "dmul"
+  Op.DivideFloat -> arithmetic TFloat "ddiv"
+  Op.Equal -> comparison Equal
+  Op.NotEqual -> comparison NotEqual
+  Op.Less -> comparison Less
+  Op.Greater -> comparison Greater
+  Op.LessEqual -> comparison LessEqual
+  Op.GreaterEqual -> comparison GreaterEqual
+  Op.Same -> comparison Same
+  Op.NotSame -> comparison NotSame
+  Op.And -> emitAnd compile env left right
+  Op.Or -> emitOr compile env left right
+  Op.Modulo -> arithmetic TInt "lrem"
+  Op.Xor -> arithmetic TInt "lxor"
   where
-    returning ty emit = Just (requireType ty result >> emit)
-
--- the operand type, which is also the result type, and the instruction
-arithmetic :: Map.Map String (Type, String)
-arithmetic =
-  Map.fromList
-    [ ("+", (TInt, "ladd")),
-      ("-", (TInt, "lsub")),
-      ("*", (TInt, "lmul")),
-      ("/", (TInt, "ldiv")),
-      ("+.", (TFloat, "dadd")),
-      ("-.", (TFloat, "dsub")),
-      ("*.", (TFloat, "dmul")),
-      ("/.", (TFloat, "ddiv"))
-    ]
+    arithmetic ty opcode = emitArithmetic compile env ty opcode left right
+    comparison how = emitComparison compile env how left right
 
 emitArithmetic :: Compile -> Env -> Type -> String -> TExpr Captures -> TExpr Captures -> Emit Code
 emitArithmetic compile env ty opcode left right = do
   leftCode <- compile env ty left
   rightCode <- compile env ty right
   pure (leftCode <> rightCode <> instruction (-2) opcode <> normalizeInt ty)
-  where
-    -- OCaml ints are 63 bits, so wrap around by sign extending from bit 62
-    normalizeInt TInt =
-      instruction 1 "iconst_1"
-        <> instruction (-1) "lshl"
-        <> instruction 1 "iconst_1"
-        <> instruction (-1) "lshr"
-    normalizeInt _ = mempty
 
--- argument type, result type, change in stack height, and the instruction
-conversions :: Map.Map String (Type, Type, Int, String)
-conversions =
-  Map.fromList
-    [ ("string_of_int", (TInt, TString, -1, "invokestatic java/lang/Long/toString(J)Ljava/lang/String;")),
-      ("string_of_bool", (TBool, TString, 0, "invokestatic java/lang/Boolean/toString(Z)Ljava/lang/String;")),
-      ("float_of_int", (TInt, TFloat, 0, "l2d"))
-    ]
+-- OCaml ints are 63 bits, so wrap around by sign extending from bit 62
+normalizeInt :: Type -> Code
+normalizeInt TInt =
+  instruction 1 "iconst_1"
+    <> instruction (-1) "lshl"
+    <> instruction 1 "iconst_1"
+    <> instruction (-1) "lshr"
+normalizeInt _ = mempty
 
 emitPrintLine :: Compile -> Env -> TExpr Captures -> Emit Code
 emitPrintLine compile env argument = do
@@ -101,19 +104,6 @@ data Comparison
   | Same
   | NotSame
   deriving (Eq)
-
-comparisons :: Map.Map String Comparison
-comparisons =
-  Map.fromList
-    [ ("=", Equal),
-      ("<>", NotEqual),
-      ("<", Less),
-      (">", Greater),
-      ("<=", LessEqual),
-      (">=", GreaterEqual),
-      ("==", Same),
-      ("!=", NotSame)
-    ]
 
 -- the suffix of the JVM instructions that branch when the comparison holds
 condition :: Comparison -> String

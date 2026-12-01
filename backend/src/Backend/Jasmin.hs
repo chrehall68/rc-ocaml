@@ -9,7 +9,6 @@ import Control.Monad.State.Strict (lift, runStateT)
 import Data.Char (isAsciiLower, isAsciiUpper, isDigit, ord)
 import Data.List.NonEmpty (NonEmpty (..))
 import qualified Data.Map.Strict as Map
-import Data.Maybe (fromMaybe)
 import Frontend.Ast (Path (..))
 import Frontend.Tokens (IntLiteral (IntLiteral), IntRepresentation (Unspecified))
 import Intermediate.FreeVariables (CapturedTProgram (..))
@@ -127,12 +126,10 @@ emitExpr env expression = case expression of
     Just local@(Local boundType _ _) -> do
       requireLocalType ty boundType
       pure (access "load" 1 local)
-    Nothing -> reject ("unbound or first-class value " ++ show name)
+    Nothing -> reject ("unbound value " ++ show name)
   TEVar _ _ -> reject "module-qualified values"
-  TEApply result function argument ->
-    fromMaybe
-      (emitCall emitExpected env result function argument)
-      (emitBuiltin emitExpected env expression)
+  TEBuiltin builtin -> emitBuiltin emitExpected env builtin
+  TEApply result function argument -> emitCall emitExpected env result function argument
   TELet recursive bindings body -> do
     (newEnv, bindingsCode) <- emitBindings env recursive bindings
     bodyCode <- emitExpr newEnv body
@@ -217,7 +214,8 @@ emitConstant constant = case constant of
     | isNaN number -> pure (floatingDivision "dconst_0" "dconst_0")
     | isInfinite number ->
         pure (floatingDivision "dconst_1" "dconst_0" <> if number < 0 then instruction 0 "dneg" else mempty)
-    | otherwise -> literal 2 (show number)
+    -- without the d, Jasmin reads the number at float precision
+    | otherwise -> literal 2 (show number ++ "d")
   TConstChar character
     | ord character <= 255 -> literal 1 (show (ord character))
     | otherwise -> reject "character literals outside the OCaml byte range"

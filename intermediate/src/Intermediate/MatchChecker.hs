@@ -1,6 +1,7 @@
 module Intermediate.MatchChecker where
 
 import Data.Either (partitionEithers)
+import Data.Foldable (toList)
 import Data.List (find, intercalate, nub)
 import qualified Data.List.NonEmpty as NE
 import Data.Maybe (isJust, isNothing)
@@ -119,6 +120,7 @@ checkExpr :: TExpr () -> Check
 checkExpr expr = case expr of
   TEConstant _ -> return ()
   TEVar _ _ -> return ()
+  TEBuiltin builtin -> collectErrors $ map checkExpr $ toList builtin
   TEVariant _ _ inner -> checkExpr inner
   TETuple e1 e2 rest -> collectErrors $ map checkExpr (e1 : e2 : rest)
   TEArray _ exprs -> collectErrors $ map checkExpr $ NE.toList exprs

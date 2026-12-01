@@ -11,7 +11,8 @@
 
 -- This AST also lowers some language constructs:
 --   - f a b                     -> TEApply (TEApply f a) b
---   - a + b, -a                 -> applications of the operator's TEVar
+--   - a + b, -a                 -> TEBuiltin
+--   - (+), or (+) a             -> a function whose body is a TEBuiltin
 --   - a.(i), a.(i) <- v, s.[i]  -> Array.get / Array.set / String.get calls
 --   - fun p1 p2 -> e            -> TEFunction [p1 -> TEFunction [p2 -> e]]
 --   - function cases            -> TEFunction cases
@@ -27,6 +28,7 @@ module Intermediate.TypedAst where
 import Data.List.NonEmpty (NonEmpty (..))
 import Frontend.Ast (Path, TypeDefinition)
 import Frontend.Tokens (IntLiteral)
+import Intermediate.Builtin
 import Intermediate.SymbolTable (ConstructorInfo, FieldInfo)
 import Intermediate.Type (ArgLabel, Type (..), TypeName, builtinTypeName)
 
@@ -50,13 +52,20 @@ data TConstant
     TConstVariant ConstructorInfo NamedType
   deriving (Show, Eq)
 
+-- a predefined function or operator, along with all of its arguments
+data Builtin e
+  = Unary UnaryOp e
+  | Binary BinaryOp e e
+  deriving (Show, Eq, Functor, Foldable, Traversable)
+
 -- the variables a function captures, with the types they were bound at
 type Captures = [(String, Type)]
 
 data TExpr c
   = TEConstant TConstant
-  | -- a (potentially module-qualified) value name, including operators like (+)
+  | -- a (potentially module-qualified) value name, which isn't a builtin
     TEVar Type Path
+  | TEBuiltin (Builtin (TExpr c))
   | -- constructor applied to its argument; constant constructors stay in TEConstant
     -- a constructor with several arguments takes them as one tuple
     TEVariant NamedType ConstructorInfo (TExpr c)
@@ -158,6 +167,8 @@ exprType :: TExpr c -> Type
 exprType expression = case expression of
   TEConstant constant -> constantType constant
   TEVar ty _ -> ty
+  TEBuiltin (Unary op _) -> let (_, _, result) = unarySignature op in result
+  TEBuiltin (Binary op _ _) -> let (_, _, result) = binarySignature op in result
   TEVariant ty _ _ -> namedType ty
   TETuple first second rest -> TTuple (map exprType (first : second : rest))
   TEArray element _ -> arrayType element

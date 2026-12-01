@@ -7,6 +7,7 @@ import Frontend.Ast (Path (..))
 import Frontend.Lexer (alexScanTokens)
 import Frontend.Parser (parse)
 import Frontend.Tokens (IntLiteral (IntLiteral), IntRepresentation (Unspecified))
+import Intermediate.Builtin (BinaryOp (AddFloat), binarySignature, unarySignature)
 import Intermediate.FreeVariables (annotateCaptures)
 import Intermediate.MatchChecker (ExhaustiveTProgram (ExhaustiveTProgram), checkExhaustiveness)
 import Intermediate.Type (ArgLabel (..), Type (..))
@@ -31,10 +32,10 @@ main = hspec $ describe "generateJasmin" $ do
   it "counts two-slot operands and shares the stack height at a conditional join" $ do
     let condition = TEConstant (TConstBool False)
         choose = TEIf condition (double 1.5) (double 2.5)
-        expression = binary "+." TFloat (double 3) choose
+        expression = TEBuiltin (Binary AddFloat (double 3) choose)
     withCode (generateExpressions [expression]) $ \code -> do
       code `shouldContain` "  .limit stack 4\n"
-      code `shouldContain` "  ifeq L0\n  ldc2_w 1.5\n  goto L1\nL0:\n  ldc2_w 2.5\nL1:\n  dadd\n  pop2\n"
+      code `shouldContain` "  ifeq L0\n  ldc2_w 1.5d\n  goto L1\nL0:\n  ldc2_w 2.5d\nL1:\n  dadd\n  pop2\n"
 
   it "evaluates parallel right-hand sides before bringing the new names into scope" $ do
     let variable name = TEVar TInt (Path Nothing name)
@@ -151,6 +152,35 @@ main = hspec $ describe "generateJasmin" $ do
     withCode (compile "let b = not true") $ \code ->
       code `shouldContain` "  iconst_1\n  iconst_1\n  ixor\n"
 
+  it "turns a builtin used as a value into a curried function" $ do
+    let generated = compile "let f = (&&)"
+    fmap (map fst) generated `shouldBe` Right ["Program", "AbstractClosure$", "Program$1", "Program$0"]
+    withCode generated $ \code ->
+      code `shouldContain` ".field public c0_builtin_a Z\n"
+
+  it "supports partially applying a builtin" $
+    compile "let inc = (+) 1;; let x = inc 2" `shouldSatisfy` either (const False) (not . null)
+
+  it "prefers a binding that shadows a builtin used as a value" $
+    fmap (map fst) (compile "let not = 1;; let x = not") `shouldBe` Right ["Program"]
+
+  it "marks float constants as doubles, so that Jasmin keeps their precision" $
+    withCode (compile "let x = 0.1") $ \code -> code `shouldContain` "  ldc2_w 0.1d\n"
+
+  it "calls the Java runtime for the awkward conversions" $
+    withCode (compile "let x = string_of_float 1.0") $ \code ->
+      code `shouldContain` "  invokestatic OCamlRuntime/stringOfFloat(D)Ljava/lang/String;\n"
+
+  it "wraps the result of negating an int" $
+    withCode (compile "let a = 1;; let x = -a") $ \code ->
+      code `shouldContain` "  lneg\n  iconst_1\n  lshl\n  iconst_1\n  lshr\n"
+
+  it "compiles every predefined function and operator" $ do
+    let names =
+          [name | op <- [minBound .. maxBound], let (name, _, _) = unarySignature op]
+            ++ [name | op <- [minBound .. maxBound], let (name, operand, _) = binarySignature op, operand /= Nothing]
+    mapM_ (\name -> compile ("let f = ( " ++ name ++ " )") `shouldSatisfy` either (const False) (not . null)) names
+
   it "gives no field to a captured unit" $
     withCode (compile "let u = ();; let f x = u") $ \code ->
       code `shouldNotContain` ".field"
@@ -184,9 +214,3 @@ integer n = TEConstant (TConstInt (IntLiteral n Unspecified))
 
 double :: Double -> TExpr c
 double = TEConstant . TConstDouble
-
-binary :: String -> Type -> TExpr c -> TExpr c -> TExpr c
-binary name ty left right =
-  let inner = TArrow NoLabel ty ty
-      operator = TEVar (TArrow NoLabel ty inner) (Path Nothing name)
-   in TEApply ty (TEApply inner operator left) right

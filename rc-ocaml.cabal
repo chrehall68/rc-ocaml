@@ -82,6 +82,7 @@ library intermediate
     rc-ocaml:frontend,
 
   exposed-modules:
+    Intermediate.Builtin
     Intermediate.SymbolTable
     Intermediate.Type
     Intermediate.TypeAnnotator

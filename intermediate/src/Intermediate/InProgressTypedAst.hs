@@ -10,6 +10,7 @@ module Intermediate.InProgressTypedAst where
 import Data.List.NonEmpty (NonEmpty)
 import Frontend.Ast (Path, TypeDefinition)
 import Frontend.Tokens (IntLiteral)
+import Intermediate.Builtin (BuiltinOp)
 import Intermediate.SymbolTable (ConstructorInfo, FieldInfo)
 import Intermediate.Type (ArgLabel)
 
@@ -37,6 +38,8 @@ data TExpr t
   = TEConstant t TConstant
   | -- a (potentially module-qualified) value name, including operators like (+)
     TEVar t Path
+  | -- a name that refers to a predefined function or operator
+    TEBuiltinVar t BuiltinOp
   | -- constructor applied to its argument; constant constructors stay in TEConstant
     -- a constructor with several arguments takes them as one tuple
     TEVariant t ConstructorInfo (TExpr t)
@@ -118,6 +121,7 @@ exprAnnotation :: TExpr t -> t
 exprAnnotation e = case e of
   TEConstant t _ -> t
   TEVar t _ -> t
+  TEBuiltinVar t _ -> t
   TEVariant t _ _ -> t
   TETuple t _ _ _ -> t
   TEArray t _ -> t

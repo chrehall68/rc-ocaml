@@ -2,9 +2,11 @@
 -- stricter public one. A failure here means the type annotator has a bug.
 module Intermediate.Tighten (tighten) where
 
-import Data.List.NonEmpty (NonEmpty, nonEmpty)
+import Data.List.NonEmpty (NonEmpty (..), nonEmpty)
+import Frontend.Ast (Path (..))
+import Intermediate.Builtin
 import qualified Intermediate.InProgressTypedAst as Loose
-import Intermediate.Type (Type (..), builtinTypeName)
+import Intermediate.Type (ArgLabel (..), Type (..), builtinTypeName)
 import Intermediate.TypedAst
 
 type Tighten a = Either String a
@@ -27,6 +29,12 @@ expr expression = case expression of
   Loose.TEArray ty elements -> TEArray <$> arrayElement ty <*> mapM expr elements
   Loose.TERecord ty source fields ->
     TERecord <$> named ty <*> mapM expr source <*> mapM (mapM expr) fields
+  Loose.TEBuiltinVar ty op -> builtinAsFunction ty op
+  -- builtins applied to all of their arguments don't need to be functions
+  Loose.TEApply _ (Loose.TEApply _ (Loose.TEBuiltinVar _ (BinaryBuiltin op)) left) right ->
+    fmap TEBuiltin (Binary op <$> expr left <*> expr right)
+  Loose.TEApply _ (Loose.TEBuiltinVar _ (UnaryBuiltin op)) argument ->
+    TEBuiltin . Unary op <$> expr argument
   Loose.TEApply ty function argument -> TEApply ty <$> expr function <*> expr argument
   Loose.TEFieldAccess ty record field -> TEFieldAccess ty <$> expr record <*> pure field
   Loose.TEFieldAssignment _ record field value ->
@@ -42,6 +50,23 @@ expr expression = case expression of
       TEFunction () parameter label <$> mapM expr defaultValue <*> someCases cases
     _ -> impossible ("a function with type " ++ show ty)
   Loose.TELet _ recursive bindings body -> TELet recursive <$> mapM binding bindings <*> expr body
+
+-- A builtin used as a value, or only partially applied, becomes an ordinary
+-- function. For example, (+) becomes `fun a -> fun b -> a + b`. The type is the
+-- one at this use of the builtin.
+builtinAsFunction :: Type -> BuiltinOp -> Tighten (TExpr ())
+builtinAsFunction ty op = case (op, ty) of
+  (UnaryBuiltin unary, TArrow _ argument _) ->
+    pure (function argument "builtin$a" (TEBuiltin (Unary unary (variable argument "builtin$a"))))
+  (BinaryBuiltin binary, TArrow _ first (TArrow _ second _)) ->
+    let body = TEBuiltin (Binary binary (variable first "builtin$a") (variable second "builtin$b"))
+     in pure (function first "builtin$a" (function second "builtin$b" body))
+  _ -> impossible (show op ++ " with type " ++ show ty)
+  where
+    -- these names can't clash with OCaml names
+    variable paramType name = TEVar paramType (Path Nothing name)
+    function paramType name body =
+      TEFunction () paramType NoLabel Nothing (TCase (TPVariable paramType name) Nothing body :| [])
 
 binding :: Loose.TLetBinding Type -> Tighten (TLetBinding ())
 binding (Loose.TLetBinding pat rhs) = TLetBinding <$> pattern' pat <*> expr rhs

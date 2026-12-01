@@ -8,6 +8,8 @@ import Data.List.NonEmpty (NonEmpty (..))
 import Frontend.Ast (Path (..))
 import Frontend.Lexer (alexScanTokens)
 import Frontend.Parser (parse)
+import Frontend.Tokens (IntLiteral (IntLiteral), IntRepresentation (Unspecified))
+import Intermediate.Builtin (BinaryOp (Add), UnaryOp (Not))
 import Intermediate.SymbolTable (ConstructorInfo (..), Sibling (..), TypeInfo (..))
 import qualified Intermediate.SymbolTable as SymTab
 import Intermediate.Type
@@ -41,6 +43,23 @@ eraseStamps t = case t of
   TTuple ts -> TTuple (map eraseStamps ts)
   TCon (TypeName base _) ts -> TCon (builtinTypeName base) (map eraseStamps ts)
   _ -> t
+
+-- the value of the last top-level binding
+lastValue :: String -> Either String (TExpr ())
+lastValue src = do
+  TProgram defs <- infer src
+  case last defs of
+    TDefinitionLet _ [TLetBinding _ e] -> Right e
+    _ -> Left "the source must end with a binding"
+
+int :: Int -> TExpr ()
+int n = TEConstant (TConstInt (IntLiteral (fromIntegral n) Unspecified))
+
+var :: Type -> String -> TExpr ()
+var ty name = TEVar ty (Path Nothing name)
+
+lambda :: Type -> String -> TExpr () -> TExpr ()
+lambda ty name body = TEFunction () ty NoLabel Nothing (TCase (TPVariable ty name) Nothing body :| [])
 
 -- fails with an error message containing the given text
 failsWith :: String -> Either String a -> Bool
@@ -315,6 +334,23 @@ spec = do
       infer "let r = 1 && true" `shouldSatisfy` isLeft'
       infer "let r = false || 1" `shouldSatisfy` isLeft'
       infer "let r = not 1" `shouldSatisfy` isLeft'
+
+  describe "builtins in the typed ast" $ do
+    it "puts a fully applied builtin in its own node" $
+      lastValue "let r = 1 + 2" `shouldBe` Right (TEBuiltin (Binary Add (int 1) (int 2)))
+    it "turns a builtin used as a value into a function" $
+      lastValue "let f = not"
+        `shouldBe` Right (lambda TBool "builtin$a" (TEBuiltin (Unary Not (var TBool "builtin$a"))))
+    it "turns a partially applied builtin into an applied function" $ do
+      let body = TEBuiltin (Binary Add (var TInt "builtin$a") (var TInt "builtin$b"))
+          add = lambda TInt "builtin$a" (lambda TInt "builtin$b" body)
+      lastValue "let f = (+) 1" `shouldBe` Right (TEApply (TArrow NoLabel TInt TInt) add (int 1))
+    it "leaves a name that shadows a builtin as a variable" $
+      lastValue "let not x = x\nlet r = not 1"
+        `shouldBe` Right (TEApply TInt (var (TArrow NoLabel TInt TInt) "not") (int 1))
+    it "means the builtin again once the shadowing name is out of scope" $
+      lastValue "let r = (let not = 1 in not = 1) && not true"
+        `shouldSatisfy` either (const False) (const True)
 
   describe "the typed ast" $ do
     it "gives a function its arrow type from the parameter and body" $ do
