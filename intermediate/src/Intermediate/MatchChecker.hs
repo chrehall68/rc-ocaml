@@ -135,12 +135,9 @@ checkExpr expr = case expr of
   TESequence left right -> collectErrors $ map checkExpr [left, right]
   TELet _ bindings body -> collectErrors $ checkExpr body : map checkBinding bindings
   -- deliberately applying match and function last
-  TEFunction _ _ _ defaultExpr cases_ ->
-    -- the matched type is the pattern's, which differs from the argument's for
-    -- optional parameters with a default
-    let TCase firstPat _ _ = NE.head cases_
-        allCases = NE.toList cases_
-     in collectErrors $ checkCases (patternType firstPat) allCases : map checkExpr (maybe id (:) defaultExpr (caseExprs allCases))
+  TEFunction _ parameter _ cases_ ->
+    let allCases = NE.toList cases_
+     in collectErrors $ checkCases parameter allCases : map checkExpr (caseExprs allCases)
   TEMatch matchedExpr cases_ ->
     let allCases = NE.toList cases_
      in collectErrors $ checkCases (exprType matchedExpr) allCases : map checkExpr (matchedExpr : caseExprs allCases)

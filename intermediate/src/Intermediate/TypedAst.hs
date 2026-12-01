@@ -16,6 +16,7 @@
 --   - a.(i), a.(i) <- v, s.[i]  -> Array.get / Array.set / String.get calls
 --   - fun p1 p2 -> e            -> TEFunction [p1 -> TEFunction [p2 -> e]]
 --   - function cases            -> TEFunction cases
+--   - fun ?(p = d) -> e         -> a function that matches on the option, using d for None
 --   - let f x y = e             -> let f = fun x y -> e
 --   - if c then e               -> if c then e else ()
 --   - a :: b :: c, [a; b]       -> nested TEVariant "::" (TETuple [head; tail]),
@@ -94,9 +95,8 @@ data TExpr c
   | TEMatch (TExpr c) (NonEmpty (TCase c))
   | -- a one-argument function that matches its argument against the cases
     -- the type is the argument's, as passed by the caller
-    -- what it captures, argument type, label, default, cases
-    -- the default is only present for optional parameters, e.g. ?(x = 1)
-    TEFunction c Type ArgLabel (Maybe (TExpr c)) (NonEmpty (TCase c))
+    -- what it captures, argument type, label, cases
+    TEFunction c Type ArgLabel (NonEmpty (TCase c))
   | -- isRec, bindings, body
     TELet Bool [TLetBinding c] (TExpr c)
   deriving (Show, Eq)
@@ -181,7 +181,7 @@ exprType expression = case expression of
   TEFor {} -> TUnit
   TESequence _ second -> exprType second
   TEMatch _ (TCase _ _ body :| _) -> exprType body
-  TEFunction _ parameter label _ (TCase _ _ body :| _) -> TArrow label parameter (exprType body)
+  TEFunction _ parameter label (TCase _ _ body :| _) -> TArrow label parameter (exprType body)
   TELet _ _ body -> exprType body
 
 patternType :: TPattern -> Type

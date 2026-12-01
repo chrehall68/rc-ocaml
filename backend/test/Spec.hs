@@ -10,7 +10,7 @@ import Frontend.Tokens (IntLiteral (IntLiteral), IntRepresentation (Unspecified)
 import Intermediate.Builtin (BinaryOp (AddFloat), binarySignature, unarySignature)
 import Intermediate.FreeVariables (annotateCaptures)
 import Intermediate.MatchChecker (ExhaustiveTProgram (ExhaustiveTProgram), checkExhaustiveness)
-import Intermediate.Type (ArgLabel (..), Type (..))
+import Intermediate.Type (Type (..))
 import Intermediate.TypeAnnotator (lowerAndInfer)
 import Intermediate.TypedAst
 import Test.Hspec
@@ -190,8 +190,8 @@ main = hspec $ describe "generateJasmin" $ do
   it "compiles labeled parameters like positional ones" $
     compile "let f ~a ~b = a - b;; let x = f ~b:1 ~a:2" `shouldSatisfy` either (const False) (not . null)
 
-  it "rejects optional parameters" $
-    compile "let f ?x () = 1" `shouldSatisfy` either (isInfixOf "optional parameters") (const False)
+  it "compiles optional parameters" $
+    compile "let f ?(x = 1) () = x;; let y = f ()" `shouldSatisfy` either (const False) (not . null)
 
   it "gives no field to a captured unit" $
     withCode (compile "let u = ();; let f x = u") $ \code ->

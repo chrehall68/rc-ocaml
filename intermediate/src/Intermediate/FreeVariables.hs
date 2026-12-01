@@ -72,15 +72,12 @@ annotate scope expression = case expression of
       <*> without (Set.singleton name) (annotate (Map.insert name TInt scope) body)
   TESequence first second -> TESequence <$> go first <*> go second
   TEMatch scrutinee cases -> TEMatch <$> go scrutinee <*> traverse goCase cases
-  -- an optional parameter's default can't see the names the parameter binds
-  TEFunction () ty label defaultValue cases ->
-    let (inDefault, defaultValue') = traverse go defaultValue
-        (inCases, cases') = traverse goCase cases
-        free = inDefault <> inCases
+  TEFunction () ty label cases ->
+    let (free, cases') = traverse goCase cases
         -- the captures are the free variables that are bound outside the
         -- function
         captures = Map.toList (Map.restrictKeys scope free)
-     in (free, TEFunction captures ty label defaultValue' cases')
+     in (free, TEFunction captures ty label cases')
   TELet recursive bindings body ->
     let (newScope, bound, bindings') = annotateBindings scope recursive bindings
      in TELet recursive <$> bindings' <*> without bound (annotate newScope body)

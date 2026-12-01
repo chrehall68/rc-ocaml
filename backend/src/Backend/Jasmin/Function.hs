@@ -18,7 +18,7 @@ import Control.Monad.State.Strict (get, lift, put)
 import Data.Char (isAsciiLower, isAsciiUpper, isDigit)
 import Data.List.NonEmpty (NonEmpty)
 import qualified Data.Map.Strict as Map
-import Intermediate.Type (ArgLabel (..), Type (..))
+import Intermediate.Type (Type (..))
 import Intermediate.TypedAst
 
 constructor :: String -> [String]
@@ -155,7 +155,7 @@ emitCall :: Compile -> Env -> Type -> TExpr Captures -> TExpr Captures -> Emit C
 emitCall compile env result function argument = case exprType function of
   -- the type annotator rejects missing or misplaced labels, and puts labeled
   -- arguments in the order of the parameters
-  TArrow argLabel parameter _ | isSupported argLabel -> do
+  TArrow _ parameter _ -> do
     functionCode <- compile env function
     argumentCode <- compile env argument
     boxCode <- box parameter
@@ -167,7 +167,3 @@ emitCall compile env result function argument = case exprType function of
         <> instruction (-1) ("invokevirtual " ++ closureBase ++ "/" ++ applySignature)
         <> unboxCode
   ty -> reject ("application of a value with type " ++ show ty)
-  where
-    isSupported argLabel = case argLabel of
-      Optional _ -> False
-      _ -> True

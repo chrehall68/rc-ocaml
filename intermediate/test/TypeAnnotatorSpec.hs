@@ -59,7 +59,7 @@ var :: Type -> String -> TExpr ()
 var ty name = TEVar ty (Path Nothing name)
 
 lambda :: Type -> String -> TExpr () -> TExpr ()
-lambda ty name body = TEFunction () ty NoLabel Nothing (TCase (TPVariable ty name) Nothing body :| [])
+lambda ty name body = TEFunction () ty NoLabel (TCase (TPVariable ty name) Nothing body :| [])
 
 -- fails with an error message containing the given text
 failsWith :: String -> Either String a -> Bool
@@ -381,15 +381,15 @@ spec = do
     it "gives a function its arrow type from the parameter and body" $ do
       TProgram defs <- either fail return (infer "let f x = x + 1")
       case defs of
-        [TDefinitionLet _ [TLetBinding _ f@(TEFunction () TInt NoLabel Nothing _)]] ->
+        [TDefinitionLet _ [TLetBinding _ f@(TEFunction () TInt NoLabel _)]] ->
           exprType f `shouldBe` TArrow NoLabel TInt TInt
         _ -> expectationFailure $ "expected a function of an int, got " ++ show defs
     it "keeps the option as the argument type of an optional parameter with a default" $ do
       TProgram defs <- either fail return (infer "let f ?(x = 1) () = x")
       case defs of
-        [TDefinitionLet _ [TLetBinding _ (TEFunction () parameter _ (Just _) (TCase pat _ _ :| []))]] ->
+        [TDefinitionLet _ [TLetBinding _ (TEFunction () parameter _ (TCase _ _ (TEMatch _ (TCase pat _ _ :| [])) :| []))]] ->
           (parameter, patternType pat) `shouldBe` (TCon "option" [TInt], TInt)
-        _ -> expectationFailure $ "expected a function with a default, got " ++ show defs
+        _ -> expectationFailure $ "expected a function that matches on its default, got " ++ show defs
     it "resolves the element type of an empty array" $ do
       TProgram defs <- either fail return (infer "let a : int array = [||]")
       case defs of

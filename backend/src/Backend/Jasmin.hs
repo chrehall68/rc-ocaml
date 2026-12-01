@@ -15,7 +15,7 @@ import qualified Data.Map.Strict as Map
 import Frontend.Ast (Path (..))
 import Intermediate.FreeVariables (CapturedTProgram (..))
 import Intermediate.SymbolTable (ConstructorInfo (..))
-import Intermediate.Type (ArgLabel (..), Type (..))
+import Intermediate.Type (Type (..))
 import Intermediate.TypedAst
 
 -- | Emit Jasmin classes as (class name, source) pairs. The first is the main
@@ -108,14 +108,9 @@ emitRecursiveBindings env bindings = do
 emitClosure :: TExpr Captures -> Emit Closure
 emitClosure function = case function of
   -- labels only matter for matching up arguments, which has already happened
-  TEFunction captures _ argLabel Nothing cases@(TCase _ _ body :| _)
-    | not (isOptional argLabel) ->
-        emitFunction emitExpr captures (exprType body) cases
-  _ -> reject "function values with optional parameters"
-  where
-    isOptional argLabel = case argLabel of
-      Optional _ -> True
-      _ -> False
+  TEFunction captures _ _ cases@(TCase _ _ body :| _) ->
+    emitFunction emitExpr captures (exprType body) cases
+  _ -> reject "closures for expressions other than functions"
 
 emitDiscarded :: Env -> TExpr Captures -> Emit Code
 emitDiscarded env expression = do
