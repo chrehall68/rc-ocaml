@@ -16,8 +16,9 @@ import System.IO (hPutStrLn, stderr)
 import System.Process (rawSystem)
 
 -- predefined functions that compiled programs call
-runtimeSource :: FilePath
-runtimeSource = "runtime" </> "OCamlRuntime.java"
+-- as well as base classes that our functions/types extend
+runtimeSources :: [FilePath]
+runtimeSources = ["runtime" </> "OCamlRuntime.java", "runtime" </> "OCamlObject.java"]
 
 -- where the .j and .class files go
 outputDirectory :: FilePath
@@ -62,7 +63,7 @@ compileFile inputFile = do
     writeFile path jasminCode
     return path
   -- TODO: make sure we document that jasmin.jar and a JDK need to be installed
-  runtimeCode <- rawSystem "javac" ["-d", outputDirectory, runtimeSource]
+  runtimeCode <- rawSystem "javac" $ ["-d", outputDirectory] ++ runtimeSources
   unless (runtimeCode == ExitSuccess) $ exitWith runtimeCode
   code <- rawSystem "java" (["-jar", "jasmin.jar", "-d", outputDirectory] ++ jasminFiles)
   exitWith code

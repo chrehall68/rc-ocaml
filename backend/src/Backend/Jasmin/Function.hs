@@ -12,11 +12,13 @@ where
 
 import Backend.Jasmin.Code
 import Backend.Jasmin.Emit
+import Backend.Jasmin.Match
 import Control.Monad (forM)
 import Control.Monad.State.Strict (get, lift, put)
 import Data.Char (isAsciiLower, isAsciiUpper, isDigit)
+import Data.List.NonEmpty (NonEmpty)
 import qualified Data.Map.Strict as Map
-import Intermediate.Type (ArgLabel (..), Type (..))
+import Intermediate.Type (Type (..))
 import Intermediate.TypedAst
 
 constructor :: String -> [String]
@@ -84,8 +86,8 @@ fieldReference className (Field fieldName fieldType) = className ++ "/" ++ field
   }
 -}
 
-emitFunction :: Compile -> Captures -> Maybe String -> Type -> Type -> TExpr Captures -> Emit Closure
-emitFunction compile captured name argument result body = do
+emitFunction :: Compile -> Captures -> Type -> NonEmpty (TCase Captures) -> Emit Closure
+emitFunction compile captured result cases = do
   captures <- mapM (uncurry capture) (zip [0 ..] captured)
   outer <- get
   let className = programName outer ++ "$" ++ show (nextClosure outer)
@@ -103,21 +105,15 @@ emitFunction compile captured name argument result body = do
                   <> instruction (size - 1) ("getfield " ++ fieldReference className f)
                   <> access "store" (-1) local
     pure ((captureName, local), load)
-  local <- freshLocal argument
-  unboxCode <- unbox argument
   let capturedEnv = Map.fromList (map fst loaded)
-      -- a () parameter has no name to bind
-      bodyEnv = maybe capturedEnv (\parameterName -> Map.insert parameterName local capturedEnv) name
-  bodyCode <- compile bodyEnv result body
+  casesCode <- emitCases compile capturedEnv cases
   boxCode <- box result
   let code =
         foldMap snd loaded
           <> instruction 1 "aload 1"
-          <> unboxCode
-          <> access "store" (-1) local
-          <> bodyCode
+          <> casesCode
           <> boxCode
-  inner <- get -- gets inner scope since we just compiled bodyCode
+  inner <- get -- gets inner scope since we just compiled casesCode
   applyMethod <- lift (method ("public " ++ applySignature) (nextLocal inner) code "areturn")
   let fields = [".field public " ++ fieldName ++ " " ++ fieldType | Capture _ _ (Just (Field fieldName fieldType)) <- captures]
       source =
@@ -144,11 +140,10 @@ createClosure (Closure className _) =
 -- mutually-recursive functions
 fillClosure :: Env -> Closure -> Emit Code
 fillClosure env (Closure className captures) =
-  fmap mconcat . forM captures $ \(Capture captureName ty field) -> case field of
+  fmap mconcat . forM captures $ \(Capture captureName _ field) -> case field of
     Nothing -> pure mempty
     Just f -> case Map.lookup captureName env of
-      Just local@(Local boundType valueKind _) -> do
-        requireLocalType ty boundType
+      Just local@(Local _ valueKind _) ->
         pure $
           instruction 1 "dup"
             <> access "load" 1 local
@@ -160,10 +155,9 @@ emitCall :: Compile -> Env -> Type -> TExpr Captures -> TExpr Captures -> Emit C
 emitCall compile env result function argument = case exprType function of
   -- the type annotator rejects missing or misplaced labels, and puts labeled
   -- arguments in the order of the parameters
-  ty@(TArrow argLabel parameter output) | isSupported argLabel -> do
-    requireType output result
-    functionCode <- compile env ty function
-    argumentCode <- compile env parameter argument
+  TArrow _ parameter _ -> do
+    functionCode <- compile env function
+    argumentCode <- compile env argument
     boxCode <- box parameter
     unboxCode <- unbox result
     pure $
@@ -173,7 +167,3 @@ emitCall compile env result function argument = case exprType function of
         <> instruction (-1) ("invokevirtual " ++ closureBase ++ "/" ++ applySignature)
         <> unboxCode
   ty -> reject ("application of a value with type " ++ show ty)
-  where
-    isSupported argLabel = case argLabel of
-      Optional _ -> False
-      _ -> True

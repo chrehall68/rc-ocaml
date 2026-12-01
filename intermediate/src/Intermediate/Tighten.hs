@@ -6,6 +6,7 @@ import Data.List.NonEmpty (NonEmpty (..), nonEmpty)
 import Frontend.Ast (Path (..))
 import Intermediate.Builtin
 import qualified Intermediate.InProgressTypedAst as Loose
+import Intermediate.SymbolTable (builtinConstructor)
 import Intermediate.Type (ArgLabel (..), Type (..), builtinTypeName)
 import Intermediate.TypedAst
 
@@ -27,8 +28,8 @@ expr expression = case expression of
   Loose.TEVariant ty info argument -> TEVariant <$> named ty <*> pure info <*> expr argument
   Loose.TETuple _ first second rest -> TETuple <$> expr first <*> expr second <*> mapM expr rest
   Loose.TEArray ty elements -> TEArray <$> arrayElement ty <*> mapM expr elements
-  Loose.TERecord ty source fields ->
-    TERecord <$> named ty <*> mapM expr source <*> mapM (mapM expr) fields
+  Loose.TERecord ty info source fields ->
+    TERecord <$> named ty <*> pure info <*> mapM expr source <*> mapM (mapM expr) fields
   Loose.TEBuiltinVar ty op -> builtinAsFunction ty op
   -- builtins applied to all of their arguments don't need to be functions
   Loose.TEApply _ (Loose.TEApply _ (Loose.TEBuiltinVar _ (BinaryBuiltin op)) left) right ->
@@ -36,9 +37,9 @@ expr expression = case expression of
   Loose.TEApply _ (Loose.TEBuiltinVar _ (UnaryBuiltin op)) argument ->
     TEBuiltin . Unary op <$> expr argument
   Loose.TEApply ty function argument -> TEApply ty <$> expr function <*> expr argument
-  Loose.TEFieldAccess ty record field -> TEFieldAccess ty <$> expr record <*> pure field
-  Loose.TEFieldAssignment _ record field value ->
-    TEFieldAssignment <$> expr record <*> pure field <*> expr value
+  Loose.TEFieldAccess ty info record field -> TEFieldAccess ty info <$> expr record <*> pure field
+  Loose.TEFieldAssignment _ info record field value ->
+    TEFieldAssignment info <$> expr record <*> pure field <*> expr value
   Loose.TEIf _ condition yes no -> TEIf <$> expr condition <*> expr yes <*> expr no
   Loose.TEWhile _ condition body -> TEWhile <$> expr condition <*> expr body
   Loose.TEFor _ name first lastValue increasing body ->
@@ -46,8 +47,13 @@ expr expression = case expression of
   Loose.TESequence _ first second -> TESequence <$> expr first <*> expr second
   Loose.TEMatch _ scrutinee cases -> TEMatch <$> expr scrutinee <*> someCases cases
   Loose.TEFunction ty label defaultValue cases -> case ty of
-    TArrow _ parameter _ ->
-      TEFunction () parameter label <$> mapM expr defaultValue <*> someCases cases
+    TArrow _ parameter _ -> do
+      cases' <- someCases cases
+      case defaultValue of
+        Nothing -> pure (TEFunction () parameter label cases')
+        Just value -> do
+          value' <- expr value
+          withDefault parameter label value' cases'
     _ -> impossible ("a function with type " ++ show ty)
   Loose.TELet _ recursive bindings body -> TELet recursive <$> mapM binding bindings <*> expr body
 
@@ -66,7 +72,27 @@ builtinAsFunction ty op = case (op, ty) of
     -- these names can't clash with OCaml names
     variable paramType name = TEVar paramType (Path Nothing name)
     function paramType name body =
-      TEFunction () paramType NoLabel Nothing (TCase (TPVariable paramType name) Nothing body :| [])
+      TEFunction () paramType NoLabel (TCase (TPVariable paramType name) Nothing body :| [])
+
+-- A default is lowered to a match on the option that the caller passes, so
+-- `fun ?(pat = value) -> body` becomes
+--   fun ?opt -> match (match opt with Some v -> v | None -> value) with pat -> body
+-- The value is outside of the patterns, so it can't see the names they bind.
+withDefault :: Type -> ArgLabel -> TExpr () -> NonEmpty (TCase ()) -> Tighten (TExpr ())
+withDefault parameter label value cases = do
+  option <- named parameter
+  -- these names can't clash with OCaml names
+  let passed = "optional$passed"
+      contents = "optional$contents"
+      valueType = exprType value
+      some =
+        TCase
+          (TPVariant option (builtinConstructor "Some") (TPVariable valueType contents))
+          Nothing
+          (TEVar valueType (Path Nothing contents))
+      none = TCase (TPConstant (TConstVariant (builtinConstructor "None") option)) Nothing value
+      unwrapped = TEMatch (TEVar parameter (Path Nothing passed)) (some :| [none])
+  pure (TEFunction () parameter label (TCase (TPVariable parameter passed) Nothing (TEMatch unwrapped cases) :| []))
 
 binding :: Loose.TLetBinding Type -> Tighten (TLetBinding ())
 binding (Loose.TLetBinding pat rhs) = TLetBinding <$> pattern' pat <*> expr rhs

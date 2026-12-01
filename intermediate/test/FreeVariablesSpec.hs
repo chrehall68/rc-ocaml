@@ -23,7 +23,7 @@ capturesIn src = do
     _ -> Left "the source must end with an expression or a single binding"
   where
     functions expression = case expression of
-      TEFunction captures _ _ _ (TCase _ _ body :| _) -> captures : functions body
+      TEFunction captures _ _ (TCase _ _ body :| _) -> captures : functions body
       TEFor _ _ _ _ body -> functions body
       TEMatch _ (TCase _ _ body :| _) -> functions body
       TELet _ [TLetBinding _ rhs] _ -> functions rhs

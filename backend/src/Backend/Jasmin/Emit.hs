@@ -9,9 +9,8 @@ module Backend.Jasmin.Emit
     Compile,
     kind,
     reject,
-    requireType,
-    requireLocalType,
     freshLocal,
+    freshTemporary,
     freshLabel,
     discard,
     access,
@@ -23,7 +22,6 @@ module Backend.Jasmin.Emit
 where
 
 import Backend.Jasmin.Code
-import Control.Monad (unless)
 import Control.Monad.State.Strict (StateT, get, lift, put)
 import qualified Data.Map.Strict as Map
 import Intermediate.Type (Type (..), builtinTypeName)
@@ -42,8 +40,8 @@ kind ty = case ty of
   TArrow {} -> pure RefValue
   -- polymorphic values are always passed around as objects
   TVar _ -> pure RefValue
-  TCon name [_] | name == builtinTypeName "array" || name == builtinTypeName "list" -> pure RefValue
-  _ -> reject ("JVM representation for " ++ show ty)
+  TTuple _ -> pure RefValue
+  TCon _ _ -> pure RefValue
 
 width :: ValueKind -> Int
 width valueKind = case valueKind of
@@ -69,27 +67,12 @@ data Supply = Supply
 
 type Emit = StateT Supply (Either String)
 
--- Compiles an expression that must have the given type. The expression compiler
--- is passed to other modules as one of these, to avoid cyclic imports.
-type Compile = Env -> Type -> TExpr Captures -> Emit Code
+-- Compiles an expression. The expression compiler is passed to other modules as
+-- one of these, to avoid cyclic imports.
+type Compile = Env -> TExpr Captures -> Emit Code
 
 reject :: String -> Emit a
 reject feature = lift (Left ("Jasmin backend does not support " ++ feature))
-
-requireType :: Type -> Type -> Emit ()
-requireType expected actual =
-  unless (expected == actual) $
-    lift (Left ("Expected " ++ show expected ++ " but received " ++ show actual ++ " in lowered AST"))
-
--- Polymorphic list/array bindings can be instantiated at different element
--- types. Their element type is erased by the current JVM representation.
-requireLocalType :: Type -> Type -> Emit ()
-requireLocalType (TCon name1 [_]) (TCon name2 [_])
-  | name1 == name2 && name1 `elem` [builtinTypeName "list", builtinTypeName "array"] = pure ()
--- Functions are erased in the same way: every one is a closure object.
-requireLocalType (TArrow label1 _ _) (TArrow label2 _ _)
-  | label1 == label2 = pure ()
-requireLocalType expected actual = requireType expected actual
 
 freshLocal :: Type -> Emit Local
 freshLocal ty = do
@@ -98,6 +81,10 @@ freshLocal ty = do
   let slot = nextLocal supply
   put supply {nextLocal = slot + width valueKind}
   pure (Local ty valueKind slot)
+
+-- a local for an object that doesn't have a name, so its type isn't used
+freshTemporary :: Emit Local
+freshTemporary = freshLocal (TTuple [])
 
 freshLabel :: Emit String
 freshLabel = do
@@ -151,7 +138,9 @@ unbox ty = do
     TChar -> value 0 "java/lang/Character" "charValue()C"
     TString -> cast "java/lang/String"
     TArrow {} -> cast closureBase
+    TTuple _ -> cast "OCamlObject"
     TCon name [_] | name == builtinTypeName "array" -> cast "[Ljava/lang/Object;"
+    TCon _ _ -> cast "OCamlObject"
     _ -> mempty
 
 descriptor :: Type -> String
@@ -162,7 +151,9 @@ descriptor ty = case ty of
   TFloat -> "D"
   TString -> "Ljava/lang/String;"
   TArrow {} -> "L" ++ closureBase ++ ";"
+  TTuple _ -> "LOCamlObject;"
   TCon name [_] | name == builtinTypeName "array" -> "[Ljava/lang/Object;"
+  TCon _ _ -> "LOCamlObject;"
   _ -> "Ljava/lang/Object;"
 
 -- the name of the class that every function of a program extends
