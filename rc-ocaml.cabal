@@ -82,11 +82,17 @@ library intermediate
     rc-ocaml:frontend,
 
   exposed-modules:
+    Intermediate.Builtin
     Intermediate.SymbolTable
     Intermediate.Type
     Intermediate.TypeAnnotator
     Intermediate.TypedAst
     Intermediate.MatchChecker
+    Intermediate.FreeVariables
+
+  other-modules:
+    Intermediate.InProgressTypedAst
+    Intermediate.Tighten
 
   -- Directories containing source files.
   hs-source-dirs:
@@ -98,6 +104,11 @@ library intermediate
 library backend
   import: warnings
   exposed-modules: Backend.Jasmin
+  other-modules:
+    Backend.Jasmin.Builtin
+    Backend.Jasmin.Code
+    Backend.Jasmin.Emit
+    Backend.Jasmin.Function
   build-depends:
     base ^>=4.20.2.0,
     containers,
@@ -119,6 +130,7 @@ executable rc-ocaml
     base ^>=4.20.2.0,
     process,
     filepath,
+    directory,
     rc-ocaml:frontend,
     rc-ocaml:intermediate,
     rc-ocaml:backend
@@ -155,6 +167,7 @@ test-suite intermediate-test
   type: exitcode-stdio-1.0
   main-is: Spec.hs
   other-modules:
+    FreeVariablesSpec
     MatchCheckerSpec
     TypeAnnotatorSpec
     TypeSpec
@@ -184,4 +197,21 @@ test-suite backend-test
     rc-ocaml:frontend,
     rc-ocaml:intermediate,
   hs-source-dirs: backend/test
+  default-language: Haskell2010
+
+-- compiles and runs whole programs, which needs java and javac
+test-suite e2e-test
+  import: warnings
+  type: exitcode-stdio-1.0
+  main-is: Spec.hs
+  build-depends:
+    base ^>=4.20.2.0,
+    directory,
+    filepath,
+    hspec,
+    HUnit,
+    process,
+  build-tool-depends:
+    rc-ocaml:rc-ocaml,
+  hs-source-dirs: e2e
   default-language: Haskell2010

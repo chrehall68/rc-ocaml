@@ -9,6 +9,7 @@ module Intermediate.SymbolTable
     empty,
     resolveValue,
     resolveValueInLast,
+    resolveBuiltin,
     insertValue,
     insertScheme,
     envFreeVars,
@@ -29,6 +30,7 @@ import Control.Monad (foldM)
 import qualified Data.Map
 import qualified Data.Set
 import Frontend.Ast (Path (..))
+import Intermediate.Builtin
 import Intermediate.Type (ArgLabel (..), Type (..), TypeScheme (..), TypeVar (..), TypeVarM, builtinTypeName, freeTypeVars, generalize)
 
 -- what we know about a variant constructor, e.g. for
@@ -121,7 +123,9 @@ data Scope = Scope
   { values :: Data.Map.Map String TypeScheme,
     types :: Data.Map.Map String TypeInfo,
     constructors :: Data.Map.Map String ConstructorInfo,
-    fields :: Data.Map.Map String FieldInfo
+    fields :: Data.Map.Map String FieldInfo,
+    -- which of the values are predefined functions and operators
+    builtins :: Data.Map.Map String BuiltinOp
   }
 
 -- symbol table just needs to be a quick way to look up
@@ -130,64 +134,34 @@ data Scope = Scope
 type SymbolTable = [Scope]
 
 emptyScope :: Scope
-emptyScope = Scope {values = Data.Map.empty, constructors = Data.Map.empty, fields = Data.Map.empty, types = Data.Map.empty}
+emptyScope = Scope {values = Data.Map.empty, constructors = Data.Map.empty, fields = Data.Map.empty, types = Data.Map.empty, builtins = Data.Map.empty}
 
 monomorphic :: Type -> TypeScheme
 monomorphic = Forall Data.Set.empty
 
--- builtins that work at any type; the type variables are instantiated at each use
-polymorphicValues :: Data.Map.Map String TypeScheme
-polymorphicValues =
-  let a = TypeVar (-1)
-   in Data.Map.fromList
-        [ ("<", Forall (Data.Set.singleton a) (TArrow NoLabel (TVar a) (TArrow NoLabel (TVar a) TBool))),
-          ("==", Forall (Data.Set.singleton a) (TArrow NoLabel (TVar a) (TArrow NoLabel (TVar a) TBool)))
-        ]
+-- every predefined function and operator, with its name and type
+-- comparisons work at any type; the type variables are instantiated at each use
+predefined :: [(String, BuiltinOp, TypeScheme)]
+predefined =
+  [ (name, UnaryBuiltin op, monomorphic (TArrow NoLabel argument result))
+  | op <- [minBound .. maxBound],
+    let (name, argument, result) = unarySignature op
+  ]
+    ++ [(name, BinaryBuiltin op, binaryScheme operand result) | op <- [minBound .. maxBound], let (name, operand, result) = binarySignature op]
+  where
+    binaryScheme operand result =
+      let a = TypeVar (-1)
+          binary ty = TArrow NoLabel ty (TArrow NoLabel ty result)
+       in case operand of
+            Just ty -> monomorphic (binary ty)
+            Nothing -> Forall (Data.Set.singleton a) (binary (TVar a))
 
 -- predefined identifiers / constructs
--- TODO: maybe this should be dependency injected since
--- the converter will also need to know what's predefined...
 initialScope :: Scope
 initialScope =
   Scope
-    { values =
-        Data.Map.union polymorphicValues $
-          Data.Map.map monomorphic $
-            Data.Map.fromList
-              [ -- create strings
-                ("string_of_int", TArrow NoLabel TInt TString),
-                ("string_of_bool", TArrow NoLabel TBool TString),
-                ("string_of_float", TArrow NoLabel TFloat TString),
-                -- create ints
-                ("int_of_string", TArrow NoLabel TString TInt),
-                ("int_of_float", TArrow NoLabel TFloat TInt),
-                -- create floats
-                ("float_of_string", TArrow NoLabel TString TFloat),
-                ("float_of_int", TArrow NoLabel TInt TFloat),
-                -- create bool
-                ("bool_of_string", TArrow NoLabel TString TBool),
-                -- TODO: do we need anything for chars?
-                -- IO
-                ("print_endline", TArrow NoLabel TString TUnit),
-                ("read_line", TArrow NoLabel TUnit TString),
-                -- operators
-                ("+", TArrow NoLabel TInt (TArrow NoLabel TInt TInt)),
-                ("-", TArrow NoLabel TInt (TArrow NoLabel TInt TInt)),
-                ("*", TArrow NoLabel TInt (TArrow NoLabel TInt TInt)),
-                ("/", TArrow NoLabel TInt (TArrow NoLabel TInt TInt)),
-                ("mod", TArrow NoLabel TInt (TArrow NoLabel TInt TInt)),
-                ("lxor", TArrow NoLabel TInt (TArrow NoLabel TInt TInt)),
-                ("+.", TArrow NoLabel TFloat (TArrow NoLabel TFloat TFloat)),
-                ("-.", TArrow NoLabel TFloat (TArrow NoLabel TFloat TFloat)),
-                ("*.", TArrow NoLabel TFloat (TArrow NoLabel TFloat TFloat)),
-                ("/.", TArrow NoLabel TFloat (TArrow NoLabel TFloat TFloat)),
-                -- unary operators
-                -- ocaml does this desugaring too (ie when you do -x that's desugared to ~-x)
-                ("~-", TArrow NoLabel TInt TInt),
-                ("~+", TArrow NoLabel TInt TInt),
-                ("~-.", TArrow NoLabel TFloat TFloat),
-                ("~+.", TArrow NoLabel TFloat TFloat)
-              ],
+    { values = Data.Map.fromList [(name, scheme) | (name, _, scheme) <- predefined],
+      builtins = Data.Map.fromList [(name, op) | (name, op, _) <- predefined],
       constructors =
         Data.Map.fromList [(constructorName c, c) | c <- listConstructors ++ optionConstructors],
       fields = Data.Map.empty,
@@ -254,7 +228,11 @@ insertValue :: SymbolTable -> Path -> Type -> SymbolTable
 insertValue table path tp = insertScheme table path (monomorphic tp)
 
 insertScheme :: SymbolTable -> Path -> TypeScheme -> SymbolTable
-insertScheme = insertIn values (\scope m -> scope {values = m})
+-- a new value stops the name from referring to a builtin of the same scope
+insertScheme table path scheme =
+  case insertIn values (\scope m -> scope {values = m}) table path scheme of
+    current : outer -> current {builtins = Data.Map.delete (pathToString path) (builtins current)} : outer
+    [] -> []
 
 -- the names bound in the innermost scope
 currentScopeNames :: SymbolTable -> [String]
@@ -287,6 +265,14 @@ envFreeVars table = do
   where
     schemeFreeVars (Forall quantified tp) =
       (`Data.Set.difference` quantified) <$> freeTypeVars tp
+
+-- the builtin that the name refers to, unless something shadows it
+resolveBuiltin :: SymbolTable -> Path -> Maybe BuiltinOp
+resolveBuiltin table path =
+  let name = pathToString path
+   in case filter (Data.Map.member name . values) table of
+        scope : _ -> Data.Map.lookup name (builtins scope)
+        [] -> Nothing
 
 -- value operations
 resolveType :: SymbolTable -> Path -> Either String TypeInfo

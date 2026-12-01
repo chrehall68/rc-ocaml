@@ -1,0 +1,8 @@
+Pattern matching not exhaustive.
+Example of a value not matched: false
+Example of a value not matched: 1
+Example of a value not matched: 0.
+Example of a value not matched: '\000'
+Example of a value not matched: "aa"
+Example of a value not matched: (false, false, 0)
+Example of a value not matched: Some 1

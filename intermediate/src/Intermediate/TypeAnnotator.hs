@@ -11,10 +11,12 @@ import qualified Data.Map
 import Data.Maybe (fromMaybe)
 import qualified Data.Set
 import qualified Frontend.Ast as Ast
+import Intermediate.InProgressTypedAst
 import Intermediate.SymbolTable (envFreeVars)
 import qualified Intermediate.SymbolTable as SymTab
+import Intermediate.Tighten (tighten)
 import Intermediate.Type
-import Intermediate.TypedAst
+import qualified Intermediate.TypedAst as Typed
 
 type OrError x = Either String x
 
@@ -31,7 +33,7 @@ liftTypes m = state $ \s ->
   let (a, ts) = runState m (typeState s) in (a, s {typeState = ts})
 
 -- lower the parsed ast to our lower representation, and add types where possible
-lowerAndInfer :: Ast.Program -> OrError (TProgram Type)
+lowerAndInfer :: Ast.Program -> OrError (Typed.TProgram ())
 lowerAndInfer (Ast.Program _interface (Ast.UnitImplementation (implementation))) =
   -- ignore interface for now, then just translate implementation
   let items = case implementation of
@@ -43,7 +45,7 @@ lowerAndInfer (Ast.Program _interface (Ast.UnitImplementation (implementation)))
    in case lefts of
         [] ->
           -- finalize any annotations
-          return $ evalState (traverse resolveType (TProgram rights)) (typeState finalState)
+          tighten $ evalState (traverse resolveType (TProgram rights)) (typeState finalState)
         errors -> Left $ unlines errors
 
 lowerDefinitionOrExpr :: Ast.DefinitionOrExpr -> LowerAndInferM (TDefinition Type)
@@ -279,6 +281,12 @@ instantiateFields paths@(firstPath : _) = do
           `catchError` \_ -> throwError $ "field " ++ show path ++ " does not belong to the same record type as " ++ show firstPath
       return (recordType, firstInfo, [fieldTp | (_, _, fieldTp) <- instantiated])
 
+-- a use of a name, remembering whether it refers to a builtin
+reference :: SymTab.SymbolTable -> Type -> Ast.Path -> TExpr Type
+reference symtab tp path = case SymTab.resolveBuiltin symtab path of
+  Just op -> TEBuiltinVar tp op
+  Nothing -> TEVar tp path
+
 lowerExpr :: Ast.Expr -> LowerAndInferM (TExpr Type)
 lowerExpr expr =
   case expr of
@@ -291,7 +299,7 @@ lowerExpr expr =
       scheme <- liftEither $ SymTab.resolveValue symtab p
       -- polymorphic values get fresh type variables at each use
       tp <- liftTypes $ instantiate scheme
-      return $ TEVar tp p
+      return $ reference symtab tp p
     Ast.ExprNonconstantVariant {Ast.constr = constr, Ast.expr = expr} -> do
       typedExpr <- lowerExpr expr
       applyConstructor constr typedExpr
@@ -371,7 +379,7 @@ lowerExpr expr =
       outputType <- liftTypes newTypeVar
       let desiredType = TArrow NoLabel (exprAnnotation typedExpr) (TVar outputType)
       () <- unifyOrRollback desiredType opType
-      return $ TEApply (TVar outputType) (TEVar opType (Ast.Path Nothing op)) typedExpr
+      return $ TEApply (TVar outputType) (reference symtab opType (Ast.Path Nothing op)) typedExpr
     Ast.ExprInfix op left right -> do
       symtab <- gets symbolTable
       opScheme <- liftEither $ SymTab.resolveValue symtab (Ast.Path Nothing op)
@@ -383,7 +391,7 @@ lowerExpr expr =
       let rhs = TArrow NoLabel (exprAnnotation typedRight) (TVar outputType)
           desiredType = TArrow NoLabel (exprAnnotation typedLeft) rhs
       () <- unifyOrRollback desiredType opType
-      return $ TEApply (TVar outputType) (TEApply rhs (TEVar opType (Ast.Path Nothing op)) typedLeft) typedRight
+      return $ TEApply (TVar outputType) (TEApply rhs (reference symtab opType (Ast.Path Nothing op)) typedLeft) typedRight
     Ast.ExprFieldAccess recordExpr field -> do
       typedRecord <- lowerExpr recordExpr
       (_, recordType, fieldTp) <- instantiateField field
@@ -511,6 +519,7 @@ isNonExpansive expr =
   case expr of
     TEConstant _ _ -> True
     TEVar _ _ -> True
+    TEBuiltinVar _ _ -> True
     TEVariant _ _ e -> isNonExpansive e
     TETuple _ a b rest -> all isNonExpansive (a : b : rest)
     -- a function is a value no matter what its body does

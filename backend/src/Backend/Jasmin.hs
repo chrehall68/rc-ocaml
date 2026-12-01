@@ -1,45 +1,41 @@
 module Backend.Jasmin (generateJasmin) where
 
+import Backend.Jasmin.Builtin
+import Backend.Jasmin.Code
+import Backend.Jasmin.Emit
+import Backend.Jasmin.Function
 import Control.Monad (foldM, unless, when)
-import Control.Monad.State.Strict (StateT, get, lift, put, runStateT)
+import Control.Monad.State.Strict (lift, runStateT)
 import Data.Char (isAsciiLower, isAsciiUpper, isDigit, ord)
-import Data.List (isSuffixOf)
+import Data.List.NonEmpty (NonEmpty (..))
 import qualified Data.Map.Strict as Map
-import Frontend.Ast (Constant (..), Path (..))
+import Frontend.Ast (Path (..))
 import Frontend.Tokens (IntLiteral (IntLiteral), IntRepresentation (Unspecified))
-import Intermediate.MatchChecker (ExhaustiveTProgram (..))
-import Intermediate.Type (Type (..), builtinTypeName)
+import Intermediate.FreeVariables (CapturedTProgram (..))
+import Intermediate.Type (ArgLabel (..), Type (..))
 import Intermediate.TypedAst
 import Numeric (showHex)
-import Text.Read (readMaybe)
 
--- | Emit a Jasmin class with a static main method. The class name uses JVM
--- internal form (for example, "example/Program"). Start an unqualified
--- class name with an uppercase letter, '_' or '$' to avoid Jasmin keywords.
--- Top-level definitions run in order, and their bindings are local to main.
+-- | Emit Jasmin classes as (class name, source) pairs. The first is the main
+-- class, with a static main method. The class name uses JVM internal form (for
+-- example, "example/Program"). Start an unqualified class name with an
+-- uppercase letter, '_' or '$' to avoid Jasmin keywords. Top-level definitions
+-- run in order, and their bindings are local to main.
 --
--- The backend supports primitive values, empty collections, variable and
--- wildcard bindings, control flow, and selected predefined functions. Other
--- constructs return an error until their JVM representations are defined.
-generateJasmin :: String -> ExhaustiveTProgram -> Either String String
-generateJasmin className (ExhaustiveTProgram (TProgram definitions)) = do
+-- Each function becomes its own class, named after the main class (for example,
+-- "Program$0"), which extends the shared "AbstractClosure$" class and has a field
+-- for each variable it captures. Arguments and results are boxed only when they
+-- cross an apply call.
+generateJasmin :: String -> CapturedTProgram -> Either String [(String, String)]
+generateJasmin className (CapturedTProgram (TProgram definitions)) = do
   unless (validClassName className) $ Left ("Invalid JVM class name " ++ show className)
-  ((_, code), finalState) <- runStateT (foldM emitDefinition (Map.empty, mempty) definitions) (Supply 1 0)
-  let locals = nextLocal finalState
-  when (locals > 65535 || peak code > 65535) $ Left "JVM method exceeds the stack or locals limit"
-  let body = render code ["  return"]
-  validateBytecode body
-  pure $
-    unlines $
-      [ ".class public " ++ className,
-        ".super java/lang/Object",
-        "",
-        ".method public static main([Ljava/lang/String;)V",
-        "  .limit stack " ++ show (peak code),
-        "  .limit locals " ++ show locals
-      ]
-        ++ body
-        ++ [".end method"]
+  ((_, code), finalState) <- runStateT (foldM emitDefinition (Map.empty, mempty) definitions) (Supply className 1 0 0 [])
+  mainMethod <- method "public static main([Ljava/lang/String;)V" (nextLocal finalState) code "return"
+  let mainClass = unlines ([".class public " ++ className, ".super java/lang/Object", ""] ++ mainMethod)
+      functions = closures finalState
+      -- the base class is only needed when there is a function to extend it
+      support = [(closureBase, baseClass closureBase) | not (null functions)]
+  pure ((className, mainClass) : support ++ reverse functions)
 
 validClassName :: String -> Bool
 validClassName = validPart False
@@ -54,170 +50,7 @@ validClassName = validPart False
             _ : remaining -> validPart True remaining
     identifierStart c = isAsciiLower c || isAsciiUpper c || c == '_' || c == '$'
 
--- JVM methods may contain at most 65,535 bytes of code, and the branches we
--- emit use signed 16-bit offsets. Use upper bounds for ldc and local access
--- sizes where Jasmin chooses the final instruction encoding.
-validateBytecode :: [String] -> Either String ()
-validateBytecode body = do
-  sizes <- mapM bytecodeSize body
-  let positions = init (scanl (+) 0 sizes)
-      total = sum sizes
-      targets = Map.fromList [(init line, offset) | (line, offset) <- zip body positions, ":" `isSuffixOf` line]
-  when (total > 65535) $ Left "JVM method exceeds the 65,535-byte code limit"
-  mapM_ (checkBranch targets) (zip body positions)
-  where
-    checkBranch targets (line, offset) = case words line of
-      [op, target] | op `elem` branches -> case Map.lookup target targets of
-        Nothing -> Left ("Missing JVM branch label " ++ target)
-        Just destination ->
-          when (destination - offset < -32768 || destination - offset > 32767) $
-            Left ("JVM branch to " ++ target ++ " exceeds the 16-bit offset limit")
-      _ -> Right ()
-
-    branches = ["ifeq", "ifgt", "iflt", "goto"]
-
-bytecodeSize :: String -> Either String Int
-bytecodeSize line
-  | ":" `isSuffixOf` line = Right 0
-  | otherwise = case words line of
-      [op] | op `elem` oneByte -> Right 1
-      [op, _] | op `elem` ["ifeq", "ifgt", "iflt", "goto"] -> Right 3
-      [op, slot] | op `elem` localAccess -> case readMaybe slot of
-        Just n | n >= (0 :: Int) && n <= 65535 -> Right (if n <= 255 then 2 else 4)
-        _ -> Left ("Invalid JVM local index " ++ slot)
-      (op : _) | op `elem` ["ldc", "ldc2_w", "getstatic", "invokevirtual", "invokestatic", "anewarray"] -> Right 3
-      _ -> Left ("Unknown JVM instruction size for " ++ line)
-  where
-    oneByte =
-      [ "return",
-        "pop",
-        "pop2",
-        "lcmp",
-        "ladd",
-        "lsub",
-        "lmul",
-        "ldiv",
-        "dadd",
-        "dsub",
-        "dmul",
-        "ddiv",
-        "dneg",
-        "l2d",
-        "lshl",
-        "lshr",
-        "lconst_1",
-        "dconst_0",
-        "dconst_1",
-        "iconst_0",
-        "iconst_1",
-        "aconst_null"
-      ]
-    localAccess = ["iload", "istore", "lload", "lstore", "dload", "dstore", "aload", "astore"]
-
--- Stack heights are measured in JVM slots. Double and long use two slots.
--- Each compiled expression leaves only its result above the incoming stack.
-data Code = Code {delta :: Int, peak :: Int, render :: [String] -> [String]}
-
-instance Semigroup Code where
-  first <> second =
-    Code
-      (delta first + delta second)
-      (max (peak first) (delta first + peak second))
-      (render first . render second)
-
-instance Monoid Code where
-  mempty = Code 0 0 id
-
-instruction :: Int -> String -> Code
-instruction change name = Code change (max 0 change) (("  " ++ name) :)
-
-label :: String -> Code
-label name = Code 0 0 ((name ++ ":") :)
-
--- The first arm ends in a jump. The second starts at the same incoming
--- height as the first, and their result types agree at the join.
-alternatives :: Code -> Code -> Code
-alternatives first second =
-  Code
-    (delta second)
-    (max (peak first) (peak second))
-    (render first . render second)
-
-data ValueKind = UnitValue | IntValue | LongValue | DoubleValue | RefValue
-
-kind :: Type -> Emit ValueKind
-kind ty = case ty of
-  TUnit -> pure UnitValue
-  TInt -> pure LongValue
-  TBool -> pure IntValue
-  TChar -> pure IntValue
-  TFloat -> pure DoubleValue
-  TString -> pure RefValue
-  TCon name [_] | name == builtinTypeName "array" || name == builtinTypeName "list" -> pure RefValue
-  _ -> reject ("JVM representation for " ++ show ty)
-
-width :: ValueKind -> Int
-width valueKind = case valueKind of
-  UnitValue -> 0
-  IntValue -> 1
-  LongValue -> 2
-  DoubleValue -> 2
-  RefValue -> 1
-
-data Local = Local Type ValueKind Int
-
-type Env = Map.Map String Local
-
-data Supply = Supply {nextLocal :: Int, nextLabel :: Int}
-
-type Emit = StateT Supply (Either String)
-
-reject :: String -> Emit a
-reject feature = lift (Left ("Jasmin backend does not support " ++ feature))
-
-requireType :: Type -> Type -> Emit ()
-requireType expected actual =
-  unless (expected == actual) $
-    lift (Left ("Expected " ++ show expected ++ " but received " ++ show actual ++ " in lowered AST"))
-
--- Polymorphic list/array bindings can be instantiated at different element
--- types. Their element type is erased by the current JVM representation.
-requireLocalType :: Type -> Type -> Emit ()
-requireLocalType (TCon name1 [_]) (TCon name2 [_])
-  | name1 == name2 && name1 `elem` [builtinTypeName "list", builtinTypeName "array"] = pure ()
-requireLocalType expected actual = requireType expected actual
-
-freshLocal :: Type -> Emit Local
-freshLocal ty = do
-  valueKind <- kind ty
-  supply <- get
-  let slot = nextLocal supply
-  put supply {nextLocal = slot + width valueKind}
-  pure (Local ty valueKind slot)
-
-freshLabel :: Emit String
-freshLabel = do
-  supply <- get
-  put supply {nextLabel = nextLabel supply + 1}
-  pure ("L" ++ show (nextLabel supply))
-
-discard :: ValueKind -> Code
-discard valueKind = case width valueKind of
-  0 -> mempty
-  1 -> instruction (-1) "pop"
-  _ -> instruction (-2) "pop2"
-
-access :: String -> Int -> Local -> Code
-access operation direction (Local _ valueKind slot) =
-  let op prefix = instruction (direction * width valueKind) (prefix : operation ++ " " ++ show slot)
-   in case valueKind of
-        UnitValue -> mempty
-        IntValue -> op 'i'
-        LongValue -> op 'l'
-        DoubleValue -> op 'd'
-        RefValue -> op 'a'
-
-emitDefinition :: (Env, Code) -> TDefinition Type -> Emit (Env, Code)
+emitDefinition :: (Env, Code) -> TDefinition Captures -> Emit (Env, Code)
 emitDefinition (env, code) definition = case definition of
   TDefinitionType _ -> pure (env, code)
   TDefinitionLet recursive bindings -> do
@@ -227,64 +60,94 @@ emitDefinition (env, code) definition = case definition of
     expressionCode <- emitDiscarded env expression
     pure (env, code <> expressionCode)
 
-emitBindings :: Env -> Bool -> [TLetBinding Type] -> Emit (Env, Code)
-emitBindings env recursive bindings = do
-  when recursive $ reject "recursive bindings"
+emitBindings :: Env -> Bool -> [TLetBinding Captures] -> Emit (Env, Code)
+emitBindings env True bindings = emitRecursiveBindings env bindings
+emitBindings env False bindings =
   -- A parallel let group evaluates its RHSs in the original environment.
   foldM bind (env, mempty) bindings
   where
     bind (newEnv, code) (TLetBinding pat rhs) = case pat of
       TPVariable ty name -> do
-        requireType ty (exprAnnotation rhs)
+        requireType ty (exprType rhs)
         rhsCode <- emitExpr env rhs
         local <- freshLocal ty
         pure (Map.insert name local newEnv, code <> rhsCode <> access "store" (-1) local)
       TPWildcard ty -> do
-        requireType ty (exprAnnotation rhs)
+        requireType ty (exprType rhs)
         rhsCode <- emitDiscarded env rhs
         pure (newEnv, code <> rhsCode)
       _ -> reject "destructuring bindings"
 
-emitDiscarded :: Env -> TExpr Type -> Emit Code
+emitRecursiveBindings :: Env -> [TLetBinding Captures] -> Emit (Env, Code)
+emitRecursiveBindings env bindings = do
+  -- recursive functions can capture themselves and each other, so we create every
+  -- closure first, then populate their (potentially recursive) references
+  created <- mapM create bindings
+  let newEnv = Map.union (Map.fromList [(name, local) | (name, local, _, _) <- created]) env
+  fillCode <- mapM (fill newEnv) created
+  pure (newEnv, mconcat [code | (_, _, _, code) <- created] <> mconcat fillCode)
+  where
+    create (TLetBinding pat rhs) = case pat of
+      TPVariable ty name -> do
+        requireType ty (exprType rhs)
+        closure <- case rhs of
+          TEFunction {} -> emitClosure rhs
+          -- TODO: ugh we need to reject these somehow in our intermediate tier
+          _ -> reject "recursive bindings of values other than functions"
+        local <- freshLocal ty
+        pure (name, local, closure, createClosure closure <> access "store" (-1) local)
+      _ -> reject "destructuring bindings"
+    fill newEnv (_, local, closure, _) = do
+      code <- fillClosure newEnv closure
+      pure (access "load" 1 local <> code <> instruction (-1) "pop")
+
+-- emit the class for a function expression
+emitClosure :: TExpr Captures -> Emit Closure
+emitClosure function = case function of
+  TEFunction captures argument NoLabel Nothing (TCase (TPVariable _ name) Nothing body :| []) ->
+    emitFunction emitExpected captures name argument (exprType body) body
+  _ -> reject "function values with labels, defaults, or pattern parameters"
+
+emitDiscarded :: Env -> TExpr Captures -> Emit Code
 emitDiscarded env expression = do
   code <- emitExpr env expression
-  valueKind <- kind (exprAnnotation expression)
+  valueKind <- kind (exprType expression)
   pure (code <> discard valueKind)
 
-emitExpected :: Env -> Type -> TExpr Type -> Emit Code
+emitExpected :: Env -> Type -> TExpr Captures -> Emit Code
 emitExpected env ty expression = do
-  requireType ty (exprAnnotation expression)
+  requireType ty (exprType expression)
   emitExpr env expression
 
-emitExpr :: Env -> TExpr Type -> Emit Code
+emitExpr :: Env -> TExpr Captures -> Emit Code
 emitExpr env expression = case expression of
-  TEConstant ty constant -> emitConstant ty constant
+  TEConstant constant -> emitConstant constant
   TEVar ty (Path Nothing name) -> case Map.lookup name env of
     Just local@(Local boundType _ _) -> do
       requireLocalType ty boundType
       pure (access "load" 1 local)
-    Nothing -> reject ("unbound or first-class value " ++ show name)
+    Nothing -> reject ("unbound value " ++ show name)
   TEVar _ _ -> reject "module-qualified values"
-  TEApply {} -> emitApply env expression
-  TELet ty recursive bindings body -> do
+  TEBuiltin builtin -> emitBuiltin emitExpected env builtin
+  TEApply result function argument -> emitCall emitExpected env result function argument
+  TELet recursive bindings body -> do
     (newEnv, bindingsCode) <- emitBindings env recursive bindings
-    bodyCode <- emitExpected newEnv ty body
+    bodyCode <- emitExpr newEnv body
     pure (bindingsCode <> bodyCode)
-  TESequence ty first second ->
-    (<>) <$> emitDiscarded env first <*> emitExpected env ty second
-  TEIf ty condition yes no -> do
+  TESequence first second ->
+    (<>) <$> emitDiscarded env first <*> emitExpr env second
+  TEIf condition yes no -> do
     elseLabel <- freshLabel
     endLabel <- freshLabel
     test <- emitExpected env TBool condition
-    yesCode <- emitExpected env ty yes
-    noCode <- emitExpected env ty no
+    yesCode <- emitExpr env yes
+    noCode <- emitExpected env (exprType yes) no
     pure $
       test
         <> instruction (-1) ("ifeq " ++ elseLabel)
         <> alternatives (yesCode <> instruction 0 ("goto " ++ endLabel)) (label elseLabel <> noCode)
         <> label endLabel
-  TEWhile ty condition body -> do
-    requireType TUnit ty
+  TEWhile condition body -> do
     start <- freshLabel
     end <- freshLabel
     test <- emitExpected env TBool condition
@@ -296,8 +159,7 @@ emitExpr env expression = case expression of
         <> bodyCode
         <> instruction 0 ("goto " ++ start)
         <> label end
-  TEFor ty name first lastValue increasing body -> do
-    requireType TUnit ty
+  TEFor name first lastValue increasing body -> do
     startCode <- emitExpected env TInt first
     endCode <- emitExpected env TInt lastValue
     counter <- freshLocal TInt
@@ -335,96 +197,46 @@ emitExpr env expression = case expression of
   TEFieldAccess {} -> reject "record field access"
   TEFieldAssignment {} -> reject "record field assignment"
   TEMatch {} -> reject "pattern matching"
-  TEFunction {} -> reject "function values"
-  TETry {} -> reject "exception handling"
+  TEFunction {} -> do
+    closure <- emitClosure expression
+    fillCode <- fillClosure env closure
+    pure (createClosure closure <> fillCode)
 
-emitApply :: Env -> TExpr Type -> Emit Code
-emitApply env application = case application of
-  TEApply result (TEApply _ (TEVar _ (Path Nothing name)) left) right
-    | Map.notMember name env,
-      Just (ty, opcode) <- Map.lookup name arithmetic -> do
-        requireType ty result
-        leftCode <- emitExpected env ty left
-        rightCode <- emitExpected env ty right
-        pure (leftCode <> rightCode <> instruction (-2) opcode <> normalizeInt ty)
-  TEApply result (TEVar _ (Path Nothing name)) argument
-    | Map.notMember name env -> case name of
-        "print_endline" -> do
-          requireType TUnit result
-          code <- emitExpected env TString argument
-          pure $
-            instruction 1 "getstatic java/lang/System/out Ljava/io/PrintStream;"
-              <> code
-              <> instruction (-2) "invokevirtual java/io/PrintStream/println(Ljava/lang/String;)V"
-        "string_of_int" -> conversion result argument TInt TString (-1) "invokestatic java/lang/Long/toString(J)Ljava/lang/String;"
-        "string_of_bool" -> conversion result argument TBool TString 0 "invokestatic java/lang/Boolean/toString(Z)Ljava/lang/String;"
-        "float_of_int" -> conversion result argument TInt TFloat 0 "l2d"
-        _ -> reject ("application of " ++ show name)
-  _ -> reject "general function application"
-  where
-    arithmetic =
-      Map.fromList
-        [ ("+", (TInt, "ladd")),
-          ("-", (TInt, "lsub")),
-          ("*", (TInt, "lmul")),
-          ("/", (TInt, "ldiv")),
-          ("+.", (TFloat, "dadd")),
-          ("-.", (TFloat, "dsub")),
-          ("*.", (TFloat, "dmul")),
-          ("/.", (TFloat, "ddiv"))
-        ]
-    normalizeInt TInt =
-      instruction 1 "iconst_1"
-        <> instruction (-1) "lshl"
-        <> instruction 1 "iconst_1"
-        <> instruction (-1) "lshr"
-    normalizeInt _ = mempty
-    conversion result argument from to change opcode = do
-      requireType to result
-      code <- emitExpected env from argument
-      pure (code <> instruction change opcode)
-
-emitConstant :: Type -> TConstant -> Emit Code
-emitConstant ty constant = case constant of
+emitConstant :: TConstant -> Emit Code
+emitConstant constant = case constant of
   TConstInt (IntLiteral number Unspecified) -> do
     let n = toInteger number
     when (n < negate (2 ^ (62 :: Int)) || n >= 2 ^ (62 :: Int)) $
       lift (Left ("Integer outside signed 63-bit range: " ++ show n))
-    literal TInt 2 (show n) -- we don't actually need the L part
+    literal 2 (show n) -- we don't actually need the L part
   TConstInt _ -> reject "integer literals with an explicit size suffix"
   TConstDouble number
-    | isNaN number -> floatingDivision "dconst_0" "dconst_0"
-    | isInfinite number -> do
-        code <- floatingDivision "dconst_1" "dconst_0"
-        pure (code <> if number < 0 then instruction 0 "dneg" else mempty)
-    | otherwise -> literal TFloat 2 (show number)
+    | isNaN number -> pure (floatingDivision "dconst_0" "dconst_0")
+    | isInfinite number ->
+        pure (floatingDivision "dconst_1" "dconst_0" <> if number < 0 then instruction 0 "dneg" else mempty)
+    -- without the d, Jasmin reads the number at float precision
+    | otherwise -> literal 2 (show number ++ "d")
   TConstChar character
-    | ord character <= 255 -> literal TChar 1 (show (ord character))
+    | ord character <= 255 -> literal 1 (show (ord character))
     | otherwise -> reject "character literals outside the OCaml byte range"
   TConstString value -> do
     let (size, quoted) = jasminString value
     when (size > 65535) $ lift (Left "String literal exceeds the JVM constant pool entry limit")
-    literal TString 1 quoted
-  TConstBool boolean -> do
-    requireType TBool ty
+    literal 1 quoted
+  TConstBool boolean ->
     pure (instruction 1 (if boolean then "iconst_1" else "iconst_0"))
-  TConstUnit -> requireType TUnit ty >> pure mempty
+  TConstUnit -> pure mempty
   -- ConstantList -> case ty of
   --   TCon "list" [_] -> pure (instruction 1 "aconst_null")
   --   _ -> reject ("empty list with type " ++ show ty)
-  TConstEmptyArray -> case ty of
-    TCon name [_] | name == builtinTypeName "array" -> pure (instruction 1 "iconst_0" <> instruction 0 "anewarray java/lang/Object")
-    _ -> reject ("empty array with type " ++ show ty)
-  TConstVariant _ -> reject "variant constants"
-  TConstPolymorphicVariant _ -> reject "polymorphic variant constants"
+  TConstEmptyArray _ -> pure (instruction 1 "iconst_0" <> instruction 0 "anewarray java/lang/Object")
+  TConstVariant _ _ -> reject "variant constants"
   where
-    literal expected slots operand = do
-      requireType expected ty
+    literal slots operand = do
       let opcode = if slots == 2 then "ldc2_w " else "ldc "
       pure (instruction slots (opcode ++ operand))
-    floatingDivision numerator denominator = do
-      requireType TFloat ty
-      pure (instruction 2 numerator <> instruction 2 denominator <> instruction (-2) "ddiv")
+    floatingDivision numerator denominator =
+      instruction 2 numerator <> instruction 2 denominator <> instruction (-2) "ddiv"
 
 -- Jasmin reads Unicode escapes as UTF-16 code units. The size check uses
 -- the modified UTF-8 byte count used by the JVM's CONSTANT_Utf8 entries.

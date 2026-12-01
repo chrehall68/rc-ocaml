@@ -1,0 +1,22 @@
+let num n = print_endline (string_of_int n);;
+let show b = print_endline (string_of_bool b);;
+
+let add = (+);;
+num (add 2 3);;
+let inc = (+) 1;;
+num (inc 41);;
+let apply2 f a b = f a b;;
+num (apply2 (-) 2 3);;
+num (apply2 (mod) 17 5);;
+show (apply2 (||) true false);;
+let positive = (<) 0;;
+show (positive 5);;
+let equal = (=);;
+show (equal "a" "a");;
+let negate = (~-);;
+num (negate 5);;
+let print = print_endline;;
+print "printed through a value";;
+let apply f x = f x;;
+print (apply string_of_float (apply float_of_int 3));;
+show (apply not false);;

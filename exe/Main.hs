@@ -1,16 +1,27 @@
 module Main (main) where
 
 import Backend.Jasmin (generateJasmin)
+import Control.Monad (forM, unless)
 import Data.Char (toUpper)
 import Frontend.Lexer (alexScanTokens)
 import Frontend.Parser (parse)
+import Intermediate.FreeVariables (annotateCaptures)
 import Intermediate.MatchChecker (checkExhaustiveness)
 import Intermediate.TypeAnnotator (lowerAndInfer)
+import System.Directory (createDirectoryIfMissing)
 import System.Environment (getArgs, getProgName)
-import System.Exit (exitFailure, exitWith)
-import System.FilePath (takeBaseName)
+import System.Exit (ExitCode (..), exitFailure, exitWith)
+import System.FilePath (takeBaseName, (<.>), (</>))
 import System.IO (hPutStrLn, stderr)
 import System.Process (rawSystem)
+
+-- predefined functions that compiled programs call
+runtimeSource :: FilePath
+runtimeSource = "runtime" </> "OCamlRuntime.java"
+
+-- where the .j and .class files go
+outputDirectory :: FilePath
+outputDirectory = "out"
 
 failWith :: String -> IO a
 failWith msg = do
@@ -44,8 +55,14 @@ compileFile inputFile = do
   typedAst <- orExit $ lowerAndInfer ast
   -- print typedAst
   matchCheckedAst <- orExit $ checkExhaustiveness typedAst
-  jasminCode <- orExit $ generateJasmin outputName matchCheckedAst
-  writeFile "out.j" jasminCode
-  -- TODO: make sure we document that jasmin.jar and java need to be installed
-  code <- rawSystem "java" ["-jar", "jasmin.jar", "out.j"]
+  classes <- orExit $ generateJasmin outputName (annotateCaptures matchCheckedAst)
+  createDirectoryIfMissing True outputDirectory
+  jasminFiles <- forM classes $ \(className, jasminCode) -> do
+    let path = outputDirectory </> className <.> "j"
+    writeFile path jasminCode
+    return path
+  -- TODO: make sure we document that jasmin.jar and a JDK need to be installed
+  runtimeCode <- rawSystem "javac" ["-d", outputDirectory, runtimeSource]
+  unless (runtimeCode == ExitSuccess) $ exitWith runtimeCode
+  code <- rawSystem "java" (["-jar", "jasmin.jar", "-d", outputDirectory] ++ jasminFiles)
   exitWith code
