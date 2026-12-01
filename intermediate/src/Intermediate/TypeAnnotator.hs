@@ -802,6 +802,23 @@ bindMonomorphic name tp = do
       "variable " ++ name ++ " bound multiple times in this binding"
   modify (\s -> s {symbolTable = SymTab.insertValue (symbolTable s) pathName tp})
 
+-- extract # of parameters, and their names from a function definition
+-- keeping all types inside the TArrows as typevars
+functionShape :: Ast.Expr -> LowerAndInferM Type
+functionShape expr = case expr of
+  Ast.ExprLambda {Ast.parameters = params, Ast.body = body} -> do
+    result <- functionShape body
+    foldrM (\param rest -> (\argument -> TArrow (parameterLabel param) argument rest) <$> unknown) result params
+  Ast.ExprFunction _ -> TArrow NoLabel <$> unknown <*> unknown
+  _ -> unknown
+  where
+    unknown = TVar <$> liftTypes newTypeVar
+    parameterLabel param = case param of
+      Ast.ParameterPattern _ -> NoLabel
+      Ast.ParameterLabel {Ast.label = name} -> Labeled name
+      Ast.ParameterOptional {Ast.label = name} -> Optional name
+      Ast.ParameterOptionalPattern {Ast.label = name} -> Optional name
+
 -- what a let binding binds
 data BindingTarget = BindName String | BindPattern Ast.Pattern
 
@@ -815,10 +832,13 @@ lowerAndInsertBindings isRec letBindings = withScopeRestore False $ do
   when (null letBindings) $ error "impossible"
   let prepared = map prepareBinding letBindings
   -- recursive names are visible while lowering all the right-hand sides
-  recVars <- forM prepared $ \(target, _, _) ->
+  recVars <- forM prepared $ \(target, valueExpr, _) ->
     case target of
       BindName name | isRec -> do
         var <- liftTypes newTypeVar
+        -- calls inside the group need to know the labels to match up arguments
+        shape <- functionShape valueExpr
+        unifyOrRollback (TVar var) shape
         bindMonomorphic name (TVar var)
         return $ Just var
       BindPattern _ | isRec -> throwError "only variables are allowed as the left-hand side of let rec"

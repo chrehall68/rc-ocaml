@@ -425,6 +425,19 @@ spec = do
       typeOf "r" "let a = 1\nlet a = \"s\" and b = a\nlet r = b" `shouldBe` Right TInt
     it "rejects binding a name twice in one let ... and" $
       infer "let a = 1 and a = 2" `shouldSatisfy` isLeft'
+    it "allows labeled arguments in a recursive call" $
+      typeOf "r" "let rec f ~n = if n < 1 then 0 else f ~n:(n - 1)\nlet r = f ~n:3" `shouldBe` Right TInt
+    it "matches labels in a recursive call by name, not position" $
+      typeOf "r" "let rec f ~a ~b = if a < 1 then b else f ~b ~a:(a - 1)\nlet r = f ~a:1 ~b:true"
+        `shouldBe` Right TBool
+    it "allows labeled arguments between mutually recursive functions" $
+      typeOf "r" "let rec f ~x y = if x < 1 then y else g y ~x\nand g ~x y = f ~x:(x - 1) y\nlet r = f ~x:2 true"
+        `shouldBe` Right TBool
+    it "allows omitting an optional argument in a recursive call" $
+      infer "let rec f ?(step = 1) n = if n < 1 then 0 else f (n - step)" `shouldSatisfy` either (const False) (const True)
+    it "rejects an unknown label in a recursive call" $
+      infer "let rec f ~a = f ~b:1" `shouldSatisfy` isLeft'
+
     it "supports local let rec" $
       typeOf "r" "let r = let rec f n = if n < 1 then 0 else f (n - 1) in f 3" `shouldBe` Right TInt
 
