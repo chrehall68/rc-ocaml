@@ -129,6 +129,7 @@ bytecodeSize line
         "iconst_1",
         "aconst_null",
         "areturn",
-        "dup"
+        "dup",
+        "aastore"
       ]
     localAccess = ["iload", "istore", "lload", "lstore", "dload", "dstore", "aload", "astore"]

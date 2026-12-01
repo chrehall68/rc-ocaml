@@ -99,7 +99,8 @@ prepareDirectory name = do
   removePathForcibly directory
   createDirectoryIfMissing True (directory </> "runtime")
   copyFile "jasmin.jar" (directory </> "jasmin.jar")
-  copyFile ("runtime" </> "OCamlRuntime.java") (directory </> "runtime" </> "OCamlRuntime.java")
+  forM_ ["OCamlRuntime.java", "OCamlObject.java"] $ \file ->
+    copyFile ("runtime" </> file) (directory </> "runtime" </> file)
   copyFile (programDirectory </> name <.> "ml") (directory </> name <.> "ml")
   pure directory
 

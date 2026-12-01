@@ -203,7 +203,28 @@ emitExpr env expression = case expression of
         <> label end
   TEVariant {} -> reject "variants"
   -- TEPolymorphicVariant {} -> reject "polymorphic variants"
-  TETuple {} -> reject "tuples"
+  TETuple a b rest -> do
+    -- need an object array for everything
+    let createArray =
+          instruction 1 ("ldc " ++ show (2 + length rest))
+            <> instruction 0 "anewarray java/lang/Object"
+    -- assumes array is on top of stack
+    let setArrayEl idx expr = do
+          valueCode <- emitExpr env expr
+          boxCode <- box (exprType expr)
+          pure $
+            instruction 1 "dup"
+              <> instruction 1 ("ldc " ++ show (idx :: Int)) -- push idx
+              <> valueCode
+              <> boxCode
+              <> instruction (-3) "aastore"
+    assignArrayCode <- mconcat <$> mapM (uncurry setArrayEl) (zip [0 ..] (a : b : rest))
+    -- then just need to load the variant type and create the object
+    let loadVariantType = instruction 1 "ldc -1"
+    let createOcamlObject = instruction 1 "new OCamlObject" <> instruction 1 "dup"
+    let constr = instruction (-3) "invokespecial OCamlObject/<init>(I[Ljava/lang/Object;)V"
+    -- the constructor takes the variantId first, then the fields
+    pure (createOcamlObject <> loadVariantType <> createArray <> assignArrayCode <> constr)
   TEArray {} -> reject "nonempty arrays"
   TERecord {} -> reject "records"
   TEFieldAccess {} -> reject "record field access"

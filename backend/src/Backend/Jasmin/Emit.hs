@@ -42,8 +42,8 @@ kind ty = case ty of
   TArrow {} -> pure RefValue
   -- polymorphic values are always passed around as objects
   TVar _ -> pure RefValue
-  TCon name [_] | name == builtinTypeName "array" || name == builtinTypeName "list" -> pure RefValue
-  _ -> reject ("JVM representation for " ++ show ty)
+  TTuple _ -> pure RefValue
+  TCon _ _ -> pure RefValue
 
 width :: ValueKind -> Int
 width valueKind = case valueKind of
@@ -151,7 +151,9 @@ unbox ty = do
     TChar -> value 0 "java/lang/Character" "charValue()C"
     TString -> cast "java/lang/String"
     TArrow {} -> cast closureBase
+    TTuple _ -> cast "OCamlObject"
     TCon name [_] | name == builtinTypeName "array" -> cast "[Ljava/lang/Object;"
+    TCon _ _ -> cast "OCamlObject"
     _ -> mempty
 
 descriptor :: Type -> String
@@ -162,7 +164,9 @@ descriptor ty = case ty of
   TFloat -> "D"
   TString -> "Ljava/lang/String;"
   TArrow {} -> "L" ++ closureBase ++ ";"
+  TTuple _ -> "LOCamlObject;"
   TCon name [_] | name == builtinTypeName "array" -> "[Ljava/lang/Object;"
+  TCon _ _ -> "LOCamlObject;"
   _ -> "Ljava/lang/Object;"
 
 -- the name of the class that every function of a program extends
