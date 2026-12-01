@@ -9,8 +9,6 @@ module Backend.Jasmin.Emit
     Compile,
     kind,
     reject,
-    requireType,
-    requireLocalType,
     freshLocal,
     freshTemporary,
     freshLabel,
@@ -24,7 +22,6 @@ module Backend.Jasmin.Emit
 where
 
 import Backend.Jasmin.Code
-import Control.Monad (unless)
 import Control.Monad.State.Strict (StateT, get, lift, put)
 import qualified Data.Map.Strict as Map
 import Intermediate.Type (Type (..), builtinTypeName)
@@ -70,27 +67,12 @@ data Supply = Supply
 
 type Emit = StateT Supply (Either String)
 
--- Compiles an expression that must have the given type. The expression compiler
--- is passed to other modules as one of these, to avoid cyclic imports.
-type Compile = Env -> Type -> TExpr Captures -> Emit Code
+-- Compiles an expression. The expression compiler is passed to other modules as
+-- one of these, to avoid cyclic imports.
+type Compile = Env -> TExpr Captures -> Emit Code
 
 reject :: String -> Emit a
 reject feature = lift (Left ("Jasmin backend does not support " ++ feature))
-
-requireType :: Type -> Type -> Emit ()
-requireType expected actual =
-  unless (expected == actual) $
-    lift (Left ("Expected " ++ show expected ++ " but received " ++ show actual ++ " in lowered AST"))
-
--- Polymorphic list/array bindings can be instantiated at different element
--- types. Their element type is erased by the current JVM representation.
-requireLocalType :: Type -> Type -> Emit ()
-requireLocalType (TCon name1 [_]) (TCon name2 [_])
-  | name1 == name2 && name1 `elem` [builtinTypeName "list", builtinTypeName "array"] = pure ()
--- Functions are erased in the same way: every one is a closure object.
-requireLocalType (TArrow label1 _ _) (TArrow label2 _ _)
-  | label1 == label2 = pure ()
-requireLocalType expected actual = requireType expected actual
 
 freshLocal :: Type -> Emit Local
 freshLocal ty = do

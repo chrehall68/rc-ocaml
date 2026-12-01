@@ -33,10 +33,9 @@ emitUnary compile env op argument = case op of
   -- the unit argument leaves nothing on the stack
   Op.ReadLine -> runtime 1 "readLine()Ljava/lang/String;"
   where
-    (_, argumentType, _) = Op.unarySignature op
     -- run the code on the argument
     apply after = do
-      code <- compile env argumentType argument
+      code <- compile env argument
       pure (code <> after)
     -- change is the change in stack height from the instruction
     convert change opcode = apply (instruction change opcode)
@@ -71,8 +70,8 @@ emitBinary compile env op left right = case op of
 
 emitArithmetic :: Compile -> Env -> Type -> String -> TExpr Captures -> TExpr Captures -> Emit Code
 emitArithmetic compile env ty opcode left right = do
-  leftCode <- compile env ty left
-  rightCode <- compile env ty right
+  leftCode <- compile env left
+  rightCode <- compile env right
   pure (leftCode <> rightCode <> instruction (-2) opcode <> normalizeInt ty)
 
 -- OCaml ints are 63 bits, so wrap around by sign extending from bit 62
@@ -86,7 +85,7 @@ normalizeInt _ = mempty
 
 emitPrintLine :: Compile -> Env -> TExpr Captures -> Emit Code
 emitPrintLine compile env argument = do
-  code <- compile env TString argument
+  code <- compile env argument
   pure $
     instruction 1 "getstatic java/lang/System/out Ljava/io/PrintStream;"
       <> code
@@ -134,8 +133,8 @@ runtimeMethod comparison = case comparison of
 emitComparison :: Compile -> Env -> Comparison -> TExpr Captures -> TExpr Captures -> Emit Code
 emitComparison compile env comparison left right = do
   let ty = exprType left
-  leftCode <- compile env ty left
-  rightCode <- compile env ty right
+  leftCode <- compile env left
+  rightCode <- compile env right
   let operands = leftCode <> rightCode
   case ty of
     -- there is only one unit value, so the result doesn't depend on the operands
@@ -191,8 +190,8 @@ emitOr = shortCircuit "ifne" "iconst_1"
 -- operand shouldn't get evaluated if left succeeds
 shortCircuit :: String -> String -> Compile -> Env -> TExpr Captures -> TExpr Captures -> Emit Code
 shortCircuit jump decided compile env left right = do
-  leftCode <- compile env TBool left
-  rightCode <- compile env TBool right
+  leftCode <- compile env left
+  rightCode <- compile env right
   skip <- freshLabel
   end <- freshLabel
   pure $
@@ -206,5 +205,5 @@ shortCircuit jump decided compile env left right = do
 -- booleans are 0 or 1, so flipping the lowest bit negates them
 emitNot :: Compile -> Env -> TExpr Captures -> Emit Code
 emitNot compile env argument = do
-  argumentCode <- compile env TBool argument
+  argumentCode <- compile env argument
   pure (argumentCode <> instruction 1 "iconst_1" <> instruction (-1) "ixor")

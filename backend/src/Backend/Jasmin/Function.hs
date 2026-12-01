@@ -86,8 +86,8 @@ fieldReference className (Field fieldName fieldType) = className ++ "/" ++ field
   }
 -}
 
-emitFunction :: Compile -> Captures -> Type -> Type -> NonEmpty (TCase Captures) -> Emit Closure
-emitFunction compile captured argument result cases = do
+emitFunction :: Compile -> Captures -> Type -> NonEmpty (TCase Captures) -> Emit Closure
+emitFunction compile captured result cases = do
   captures <- mapM (uncurry capture) (zip [0 ..] captured)
   outer <- get
   let className = programName outer ++ "$" ++ show (nextClosure outer)
@@ -106,8 +106,7 @@ emitFunction compile captured argument result cases = do
                   <> access "store" (-1) local
     pure ((captureName, local), load)
   let capturedEnv = Map.fromList (map fst loaded)
-  mapM_ (\(TCase pat _ _) -> requireType argument (patternType pat)) cases
-  casesCode <- emitCases compile capturedEnv result cases
+  casesCode <- emitCases compile capturedEnv cases
   boxCode <- box result
   let code =
         foldMap snd loaded
@@ -141,11 +140,10 @@ createClosure (Closure className _) =
 -- mutually-recursive functions
 fillClosure :: Env -> Closure -> Emit Code
 fillClosure env (Closure className captures) =
-  fmap mconcat . forM captures $ \(Capture captureName ty field) -> case field of
+  fmap mconcat . forM captures $ \(Capture captureName _ field) -> case field of
     Nothing -> pure mempty
     Just f -> case Map.lookup captureName env of
-      Just local@(Local boundType valueKind _) -> do
-        requireLocalType ty boundType
+      Just local@(Local _ valueKind _) ->
         pure $
           instruction 1 "dup"
             <> access "load" 1 local
@@ -157,10 +155,9 @@ emitCall :: Compile -> Env -> Type -> TExpr Captures -> TExpr Captures -> Emit C
 emitCall compile env result function argument = case exprType function of
   -- the type annotator rejects missing or misplaced labels, and puts labeled
   -- arguments in the order of the parameters
-  ty@(TArrow argLabel parameter output) | isSupported argLabel -> do
-    requireType output result
-    functionCode <- compile env ty function
-    argumentCode <- compile env parameter argument
+  TArrow argLabel parameter _ | isSupported argLabel -> do
+    functionCode <- compile env function
+    argumentCode <- compile env argument
     boxCode <- box parameter
     unboxCode <- unbox result
     pure $

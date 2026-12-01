@@ -70,16 +70,13 @@ emitBindings env False bindings =
   where
     bind (newEnv, code) (TLetBinding pat rhs) = case pat of
       TPVariable ty name -> do
-        requireType ty (exprType rhs)
         rhsCode <- emitExpr env rhs
         local <- freshLocal ty
         pure (Map.insert name local newEnv, code <> rhsCode <> access "store" (-1) local)
-      TPWildcard ty -> do
-        requireType ty (exprType rhs)
+      TPWildcard _ -> do
         rhsCode <- emitDiscarded env rhs
         pure (newEnv, code <> rhsCode)
       _ -> do
-        requireType (patternType pat) (exprType rhs)
         rhsCode <- emitExpr env rhs
         boxCode <- box (exprType rhs)
         (boundEnv, patternCode) <- bindPattern Nothing newEnv pat
@@ -96,7 +93,6 @@ emitRecursiveBindings env bindings = do
   where
     create (TLetBinding pat rhs) = case pat of
       TPVariable ty name -> do
-        requireType ty (exprType rhs)
         closure <- case rhs of
           TEFunction {} -> emitClosure rhs
           -- TODO: ugh we need to reject these somehow in our intermediate tier
@@ -112,9 +108,9 @@ emitRecursiveBindings env bindings = do
 emitClosure :: TExpr Captures -> Emit Closure
 emitClosure function = case function of
   -- labels only matter for matching up arguments, which has already happened
-  TEFunction captures argument argLabel Nothing cases@(TCase _ _ body :| _)
+  TEFunction captures _ argLabel Nothing cases@(TCase _ _ body :| _)
     | not (isOptional argLabel) ->
-        emitFunction emitExpected captures argument (exprType body) cases
+        emitFunction emitExpr captures (exprType body) cases
   _ -> reject "function values with optional parameters"
   where
     isOptional argLabel = case argLabel of
@@ -127,22 +123,15 @@ emitDiscarded env expression = do
   valueKind <- kind (exprType expression)
   pure (code <> discard valueKind)
 
-emitExpected :: Env -> Type -> TExpr Captures -> Emit Code
-emitExpected env ty expression = do
-  requireType ty (exprType expression)
-  emitExpr env expression
-
 emitExpr :: Env -> TExpr Captures -> Emit Code
 emitExpr env expression = case expression of
   TEConstant constant -> emitConstant constant
-  TEVar ty (Path Nothing name) -> case Map.lookup name env of
-    Just local@(Local boundType _ _) -> do
-      requireLocalType ty boundType
-      pure (access "load" 1 local)
+  TEVar _ (Path Nothing name) -> case Map.lookup name env of
+    Just local -> pure (access "load" 1 local)
     Nothing -> reject ("unbound value " ++ show name)
   TEVar _ _ -> reject "module-qualified values"
-  TEBuiltin builtin -> emitBuiltin emitExpected env builtin
-  TEApply result function argument -> emitCall emitExpected env result function argument
+  TEBuiltin builtin -> emitBuiltin emitExpr env builtin
+  TEApply result function argument -> emitCall emitExpr env result function argument
   TELet recursive bindings body -> do
     (newEnv, bindingsCode) <- emitBindings env recursive bindings
     bodyCode <- emitExpr newEnv body
@@ -152,9 +141,9 @@ emitExpr env expression = case expression of
   TEIf condition yes no -> do
     elseLabel <- freshLabel
     endLabel <- freshLabel
-    test <- emitExpected env TBool condition
+    test <- emitExpr env condition
     yesCode <- emitExpr env yes
-    noCode <- emitExpected env (exprType yes) no
+    noCode <- emitExpr env no
     pure $
       test
         <> instruction (-1) ("ifeq " ++ elseLabel)
@@ -163,8 +152,8 @@ emitExpr env expression = case expression of
   TEWhile condition body -> do
     start <- freshLabel
     end <- freshLabel
-    test <- emitExpected env TBool condition
-    bodyCode <- emitExpected env TUnit body
+    test <- emitExpr env condition
+    bodyCode <- emitExpr env body
     pure $
       label start
         <> test
@@ -173,13 +162,13 @@ emitExpr env expression = case expression of
         <> instruction 0 ("goto " ++ start)
         <> label end
   TEFor name first lastValue increasing body -> do
-    startCode <- emitExpected env TInt first
-    endCode <- emitExpected env TInt lastValue
+    startCode <- emitExpr env first
+    endCode <- emitExpr env lastValue
     counter <- freshLocal TInt
     bound <- freshLocal TInt
     start <- freshLabel
     end <- freshLabel
-    bodyCode <- emitExpected (Map.insert name counter env) TUnit body
+    bodyCode <- emitExpr (Map.insert name counter env) body
     let store = access "store" (-1)
         load = access "load" 1
         compareBounds = load counter <> load bound <> instruction (-3) "lcmp"
@@ -215,7 +204,7 @@ emitExpr env expression = case expression of
   TEFieldAssignment {} -> reject "record field assignment"
   TEMatch scrutinee cases -> do
     scrutineeCode <- emitBoxed env scrutinee
-    casesCode <- emitCases emitExpected env (exprType expression) cases
+    casesCode <- emitCases emitExpr env cases
     pure (scrutineeCode <> casesCode)
   TEFunction {} -> do
     closure <- emitClosure expression
