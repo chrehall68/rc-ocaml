@@ -16,6 +16,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # the end to end tests compile and run programs, which needs a JDK
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
       # keep this in sync with the `base` bound in rc-ocaml.cabal
       # (base 4.20.2 ships with GHC 9.10.3)
       - uses: haskell-actions/setup@v2
