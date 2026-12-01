@@ -102,8 +102,25 @@ main = hspec $ describe "generateJasmin" $ do
       code `shouldContain` "  aload 1\n  checkcast java/lang/Long\n  invokevirtual java/lang/Long/longValue()J\n  lstore 2\n"
       code `shouldContain` "  ldc2_w 2\n  invokestatic java/lang/Long/valueOf(J)Ljava/lang/Long;\n  invokevirtual"
 
-  it "rejects functions that capture variables" $
-    compile "let a = 1;; let f x = x + a" `shouldSatisfy` either (isInfixOf "capturing variables") (const False)
+  it "gives a closure a typed field for each capture, and fills it after creating it" $
+    withCode (compile "let a = 1;; let f x = x + a") $ \code -> do
+      code `shouldContain` ".field public c0_a J\n"
+      code `shouldContain` "  invokespecial Program$0/<init>()V\n  dup\n  lload 1\n  putfield Program$0/c0_a J\n"
+      code `shouldContain` "  aload 0\n  getfield Program$0/c0_a J\n  lstore 2\n"
+
+  it "passes captures through the functions in between" $
+    withCode (compile "let s = \"s\";; let f x = fun y -> print_endline s") $ \code -> do
+      code `shouldContain` "  aload 0\n  getfield Program$0/c0_s Ljava/lang/String;\n  astore 2\n"
+      code `shouldContain` "  aload 2\n  putfield Program$1/c0_s Ljava/lang/String;\n"
+
+  it "gives no field to a captured unit" $
+    withCode (compile "let u = ();; let f x = u") $ \code ->
+      code `shouldNotContain` ".field"
+
+  it "makes valid, distinct field names from OCaml names" $
+    withCode (compile "let a' = 1;; let a_ = 2;; let f x = a' + a_") $ \code -> do
+      code `shouldContain` ".field public c0_a_ J\n"
+      code `shouldContain` ".field public c1_a_ J\n"
 
 compile :: String -> Either String [(String, String)]
 compile source =

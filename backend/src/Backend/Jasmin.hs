@@ -22,8 +22,9 @@ import Numeric (showHex)
 -- run in order, and their bindings are local to main.
 --
 -- Each function becomes its own class, named after the main class (for example,
--- "Program$0"), which extends the shared "AbstractClosure$" class. Arguments and
--- results are boxed only when they cross an apply call.
+-- "Program$0"), which extends the shared "AbstractClosure$" class and has a field
+-- for each variable it captures. Arguments and results are boxed only when they
+-- cross an apply call.
 generateJasmin :: String -> CapturedTProgram -> Either String [(String, String)]
 generateJasmin className (CapturedTProgram (TProgram definitions)) = do
   unless (validClassName className) $ Left ("Invalid JVM class name " ++ show className)
@@ -69,7 +70,7 @@ emitBindings env recursive bindings = do
         requireType ty (exprType rhs)
         rhsCode <- emitExpr env rhs
         local <- freshLocal ty
-        pure (Map.insert name (LocalBinding local) newEnv, code <> rhsCode <> access "store" (-1) local)
+        pure (Map.insert name local newEnv, code <> rhsCode <> access "store" (-1) local)
       TPWildcard ty -> do
         requireType ty (exprType rhs)
         rhsCode <- emitDiscarded env rhs
@@ -91,10 +92,9 @@ emitExpr :: Env -> TExpr Captures -> Emit Code
 emitExpr env expression = case expression of
   TEConstant constant -> emitConstant constant
   TEVar ty (Path Nothing name) -> case Map.lookup name env of
-    Just (LocalBinding local@(Local boundType _ _)) -> do
+    Just local@(Local boundType _ _) -> do
       requireLocalType ty boundType
       pure (access "load" 1 local)
-    Just OuterBinding -> reject ("capturing variables, such as " ++ show name)
     Nothing -> reject ("unbound or first-class value " ++ show name)
   TEVar _ _ -> reject "module-qualified values"
   TEApply {} -> emitApply env expression
@@ -134,7 +134,7 @@ emitExpr env expression = case expression of
     bound <- freshLocal TInt
     start <- freshLabel
     end <- freshLabel
-    bodyCode <- emitExpected (Map.insert name (LocalBinding counter) env) TUnit body
+    bodyCode <- emitExpected (Map.insert name counter env) TUnit body
     let store = access "store" (-1)
         load = access "load" 1
         compareBounds = load counter <> load bound <> instruction (-3) "lcmp"
@@ -165,8 +165,8 @@ emitExpr env expression = case expression of
   TEFieldAccess {} -> reject "record field access"
   TEFieldAssignment {} -> reject "record field assignment"
   TEMatch {} -> reject "pattern matching"
-  TEFunction _ argument NoLabel Nothing (TCase (TPVariable _ name) Nothing body :| []) ->
-    emitFunction emitExpected env name argument (exprType body) body
+  TEFunction captures argument NoLabel Nothing (TCase (TPVariable _ name) Nothing body :| []) ->
+    emitFunction emitExpected env captures name argument (exprType body) body
   TEFunction {} -> reject "function values with labels, defaults, or pattern parameters"
 
 emitApply :: Env -> TExpr Captures -> Emit Code

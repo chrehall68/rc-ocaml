@@ -24,5 +24,18 @@ print_endline(string_of_int (negate 44));;
 print_endline(string_of_int (negate 44));;
 
 let y = 33;;
-let bad x = x + y;;
-print_endline (string_of_int (bad 2));;
+let capturing x = x + y;;
+print_endline (string_of_int (capturing 2));;
+let multiarg a b c = a + b * c;;
+print_endline (string_of_int (multiarg 3 4 5));;
+print_endline (string_of_int (multiarg 6 7 8));;
+
+
+let capturer x = 
+  fun y -> x + y
+let x = capturer 5;;
+print_endline (string_of_int (x 8));;
+let x = capturer 8;;
+print_endline (string_of_int (x 8));;
+let x = capturer 9;;
+print_endline (string_of_int (x 8));;

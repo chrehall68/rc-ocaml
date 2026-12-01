@@ -87,7 +87,7 @@ bytecodeSize line
       [op, slot] | op `elem` localAccess -> case readMaybe slot of
         Just n | n >= (0 :: Int) && n <= 65535 -> Right (if n <= 255 then 2 else 4)
         _ -> Left ("Invalid JVM local index " ++ slot)
-      (op : _) | op `elem` ["ldc", "ldc2_w", "getstatic", "invokevirtual", "invokestatic", "invokespecial", "anewarray", "new", "checkcast"] -> Right 3
+      (op : _) | op `elem` ["ldc", "ldc2_w", "getstatic", "invokevirtual", "invokestatic", "invokespecial", "anewarray", "new", "checkcast", "getfield", "putfield"] -> Right 3
       _ -> Left ("Unknown JVM instruction size for " ++ line)
   where
     oneByte =

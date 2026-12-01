@@ -1,8 +1,8 @@
 -- The state and helpers shared by the parts of the Jasmin backend.
 module Backend.Jasmin.Emit
   ( ValueKind (..),
+    width,
     Local (..),
-    Binding (..),
     Env,
     Supply (..),
     Emit,
@@ -17,6 +17,7 @@ module Backend.Jasmin.Emit
     access,
     box,
     unbox,
+    descriptor,
     closureBase,
   )
 where
@@ -54,11 +55,8 @@ width valueKind = case valueKind of
 
 data Local = Local Type ValueKind Int
 
--- OuterBinding is a name bound outside the current function. It still shadows
--- predefined functions, but we don't support them yet
-data Binding = LocalBinding Local | OuterBinding
-
-type Env = Map.Map String Binding
+-- the names in scope in the current method, which all live in its locals
+type Env = Map.Map String Local
 
 -- nextLocal is per method, while the rest is shared by the whole program
 data Supply = Supply
@@ -155,6 +153,17 @@ unbox ty = do
     TArrow {} -> cast closureBase
     TCon name [_] | name == builtinTypeName "array" -> cast "[Ljava/lang/Object;"
     _ -> mempty
+
+descriptor :: Type -> String
+descriptor ty = case ty of
+  TInt -> "J"
+  TBool -> "Z"
+  TChar -> "C"
+  TFloat -> "D"
+  TString -> "Ljava/lang/String;"
+  TArrow {} -> "L" ++ closureBase ++ ";"
+  TCon name [_] | name == builtinTypeName "array" -> "[Ljava/lang/Object;"
+  _ -> "Ljava/lang/Object;"
 
 -- the name of the class that every function of a program extends
 closureBase :: String
