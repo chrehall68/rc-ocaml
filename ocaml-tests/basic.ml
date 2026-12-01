@@ -22,3 +22,7 @@ let negate x = 0-x;;
 
 print_endline(string_of_int (negate 44));;
 print_endline(string_of_int (negate 44));;
+
+let y = 33;;
+let bad x = x + y;;
+print_endline (string_of_int (bad 2));;

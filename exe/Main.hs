@@ -5,6 +5,7 @@ import Control.Monad (forM)
 import Data.Char (toUpper)
 import Frontend.Lexer (alexScanTokens)
 import Frontend.Parser (parse)
+import Intermediate.FreeVariables (annotateCaptures)
 import Intermediate.MatchChecker (checkExhaustiveness)
 import Intermediate.TypeAnnotator (lowerAndInfer)
 import System.Directory (createDirectoryIfMissing)
@@ -50,7 +51,7 @@ compileFile inputFile = do
   typedAst <- orExit $ lowerAndInfer ast
   -- print typedAst
   matchCheckedAst <- orExit $ checkExhaustiveness typedAst
-  classes <- orExit $ generateJasmin outputName matchCheckedAst
+  classes <- orExit $ generateJasmin outputName (annotateCaptures matchCheckedAst)
   createDirectoryIfMissing True outputDirectory
   jasminFiles <- forM classes $ \(className, jasminCode) -> do
     let path = outputDirectory </> className <.> "j"

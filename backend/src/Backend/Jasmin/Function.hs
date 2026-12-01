@@ -44,7 +44,7 @@ baseClass name =
       ++ ["", ".method public abstract " ++ applySignature, ".end method"]
 
 -- emit a class for the function, and code that creates an instance of it.
-emitFunction :: Compile -> Env -> String -> Type -> Type -> TExpr -> Emit Code
+emitFunction :: Compile -> Env -> String -> Type -> Type -> TExpr Captures -> Emit Code
 emitFunction compile env name argument result body = do
   outer <- get
   let className = programName outer ++ "$" ++ show (nextClosure outer)
@@ -76,7 +76,7 @@ emitFunction compile env name argument result body = do
       <> instruction (-1) ("invokespecial " ++ className ++ "/<init>()V")
 
 -- apply a function value to an argument, where result is the resulting type of the application.
-emitCall :: Compile -> Env -> Type -> TExpr -> TExpr -> Emit Code
+emitCall :: Compile -> Env -> Type -> TExpr Captures -> TExpr Captures -> Emit Code
 emitCall compile env result function argument = case exprType function of
   ty@(TArrow NoLabel parameter output) -> do
     requireType output result

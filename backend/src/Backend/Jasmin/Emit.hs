@@ -26,7 +26,7 @@ import Control.Monad (unless)
 import Control.Monad.State.Strict (StateT, get, lift, put)
 import qualified Data.Map.Strict as Map
 import Intermediate.Type (Type (..), builtinTypeName)
-import Intermediate.TypedAst (TExpr)
+import Intermediate.TypedAst (Captures, TExpr)
 
 data ValueKind = UnitValue | IntValue | LongValue | DoubleValue | RefValue
 
@@ -73,7 +73,7 @@ type Emit = StateT Supply (Either String)
 
 -- Compiles an expression that must have the given type. The expression compiler
 -- is passed to other modules as one of these, to avoid cyclic imports.
-type Compile = Env -> Type -> TExpr -> Emit Code
+type Compile = Env -> Type -> TExpr Captures -> Emit Code
 
 reject :: String -> Emit a
 reject feature = lift (Left ("Jasmin backend does not support " ++ feature))

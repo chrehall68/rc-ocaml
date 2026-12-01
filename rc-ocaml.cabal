@@ -87,6 +87,7 @@ library intermediate
     Intermediate.TypeAnnotator
     Intermediate.TypedAst
     Intermediate.MatchChecker
+    Intermediate.FreeVariables
 
   other-modules:
     Intermediate.InProgressTypedAst
@@ -164,6 +165,7 @@ test-suite intermediate-test
   type: exitcode-stdio-1.0
   main-is: Spec.hs
   other-modules:
+    FreeVariablesSpec
     MatchCheckerSpec
     TypeAnnotatorSpec
     TypeSpec

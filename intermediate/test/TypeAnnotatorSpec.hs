@@ -16,7 +16,7 @@ import Intermediate.TypedAst
 import Test.Hspec
 
 -- lex, parse, and type check a whole source string
-infer :: String -> Either String TProgram
+infer :: String -> Either String (TProgram ())
 infer src = alexScanTokens src >>= parse >>= lowerAndInfer
 
 -- the (resolved) type of every top level let-bound name, in order
@@ -304,13 +304,13 @@ spec = do
     it "gives a function its arrow type from the parameter and body" $ do
       TProgram defs <- either fail return (infer "let f x = x + 1")
       case defs of
-        [TDefinitionLet _ [TLetBinding _ f@(TEFunction TInt NoLabel Nothing _)]] ->
+        [TDefinitionLet _ [TLetBinding _ f@(TEFunction () TInt NoLabel Nothing _)]] ->
           exprType f `shouldBe` TArrow NoLabel TInt TInt
         _ -> expectationFailure $ "expected a function of an int, got " ++ show defs
     it "keeps the option as the argument type of an optional parameter with a default" $ do
       TProgram defs <- either fail return (infer "let f ?(x = 1) () = x")
       case defs of
-        [TDefinitionLet _ [TLetBinding _ (TEFunction parameter _ (Just _) (TCase pat _ _ :| []))]] ->
+        [TDefinitionLet _ [TLetBinding _ (TEFunction () parameter _ (Just _) (TCase pat _ _ :| []))]] ->
           (parameter, patternType pat) `shouldBe` (TCon "option" [TInt], TInt)
         _ -> expectationFailure $ "expected a function with a default, got " ++ show defs
     it "resolves the element type of an empty array" $ do

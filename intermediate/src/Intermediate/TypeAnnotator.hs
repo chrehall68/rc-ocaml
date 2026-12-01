@@ -33,7 +33,7 @@ liftTypes m = state $ \s ->
   let (a, ts) = runState m (typeState s) in (a, s {typeState = ts})
 
 -- lower the parsed ast to our lower representation, and add types where possible
-lowerAndInfer :: Ast.Program -> OrError Typed.TProgram
+lowerAndInfer :: Ast.Program -> OrError (Typed.TProgram ())
 lowerAndInfer (Ast.Program _interface (Ast.UnitImplementation (implementation))) =
   -- ignore interface for now, then just translate implementation
   let items = case implementation of

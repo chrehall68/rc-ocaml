@@ -7,6 +7,7 @@ import Frontend.Ast (Path (..))
 import Frontend.Lexer (alexScanTokens)
 import Frontend.Parser (parse)
 import Frontend.Tokens (IntLiteral (IntLiteral), IntRepresentation (Unspecified))
+import Intermediate.FreeVariables (annotateCaptures)
 import Intermediate.MatchChecker (ExhaustiveTProgram (ExhaustiveTProgram), checkExhaustiveness)
 import Intermediate.Type (ArgLabel (..), Type (..))
 import Intermediate.TypeAnnotator (lowerAndInfer)
@@ -21,7 +22,7 @@ main = hspec $ describe "generateJasmin" $ do
             >>= parse
             >>= lowerAndInfer
             >>= checkExhaustiveness
-            >>= generateJasmin "example/Program"
+            >>= generateJasmin "example/Program" . annotateCaptures
     withCode generated $ \code -> do
       code `shouldContain` ".class public example/Program\n"
       code `shouldContain` "  .limit locals 5\n"
@@ -40,8 +41,7 @@ main = hspec $ describe "generateJasmin" $ do
         bind name rhs = TLetBinding (TPVariable TInt name) rhs
         local = TELet False [bind "x" (integer 2), bind "y" (variable "x")] (variable "y")
         program = TProgram [TDefinitionLet False [bind "x" (integer 1)], TDefinitionExpr local, TDefinitionExpr (variable "x")]
-        eprogram = ExhaustiveTProgram program
-    withCode (generateJasmin "Program" eprogram) $ \code ->
+    withCode (generate "Program" program) $ \code ->
       code `shouldContain` "  lstore 3\n  lload 1\n  lstore 5\n  lload 5\n  pop2\n  lload 1\n"
 
   it "quotes control characters, quotes, backslashes, and non-BMP characters" $ do
@@ -50,18 +50,18 @@ main = hspec $ describe "generateJasmin" $ do
       code `shouldContain` "  ldc \"a\\u000a\\\"\\\\\\ud83d\\ude42\"\n"
 
   it "returns a diagnostic for an unsupported expression" $ do
-    let expression = TEFunction TInt NoLabel Nothing (TCase (TPWildcard TInt) Nothing (integer 1) :| [])
+    let expression = TEFunction () TInt NoLabel Nothing (TCase (TPWildcard TInt) Nothing (integer 1) :| [])
     generateExpressions [expression] `shouldSatisfy` either (isInfixOf "function values") (const False)
 
   it "rejects invalid class names before rendering" $
-    generateJasmin "example//Program" (ExhaustiveTProgram $ TProgram []) `shouldBe` Left "Invalid JVM class name \"example//Program\""
+    generate "example//Program" (TProgram []) `shouldBe` Left "Invalid JVM class name \"example//Program\""
 
   it "rejects unqualified names that could be Jasmin keywords" $
-    generateJasmin "return" (ExhaustiveTProgram $ TProgram []) `shouldBe` Left "Invalid JVM class name \"return\""
+    generate "return" (TProgram []) `shouldBe` Left "Invalid JVM class name \"return\""
 
   it "rejects methods that exceed the JVM code size limit" $ do
-    let program = ExhaustiveTProgram $ TProgram (replicate 17000 (TDefinitionExpr (integer 1)))
-    generateJasmin "Program" program `shouldSatisfy` either (isInfixOf "65,535-byte code limit") (const False)
+    let program = TProgram (replicate 17000 (TDefinitionExpr (integer 1)))
+    generate "Program" program `shouldSatisfy` either (isInfixOf "65,535-byte code limit") (const False)
 
   it "rejects branch targets outside a signed 16-bit offset" $ do
     let skipped = TLetBinding (TPWildcard TInt) (integer 1)
@@ -86,7 +86,7 @@ main = hspec $ describe "generateJasmin" $ do
             >>= parse
             >>= lowerAndInfer
             >>= checkExhaustiveness
-            >>= generateJasmin "Program"
+            >>= generateJasmin "Program" . annotateCaptures
     withCode generated $ \code ->
       code `shouldContain` "  anewarray java/lang/Object\n  astore 1\n  aload 1\n"
 
@@ -111,22 +111,26 @@ compile source =
     >>= parse
     >>= lowerAndInfer
     >>= checkExhaustiveness
-    >>= generateJasmin "Program"
+    >>= generateJasmin "Program" . annotateCaptures
 
-generateExpressions :: [TExpr] -> Either String [(String, String)]
-generateExpressions = generateJasmin "Program" . ExhaustiveTProgram . TProgram . map TDefinitionExpr
+-- for trees that are built by hand
+generate :: String -> TProgram () -> Either String [(String, String)]
+generate name = generateJasmin name . annotateCaptures . ExhaustiveTProgram
+
+generateExpressions :: [TExpr ()] -> Either String [(String, String)]
+generateExpressions = generate "Program" . TProgram . map TDefinitionExpr
 
 -- checks the code of every generated class together
 withCode :: Either String [(String, String)] -> (String -> Expectation) -> Expectation
 withCode result check = either expectationFailure (check . concatMap snd) result
 
-integer :: Integer -> TExpr
+integer :: Integer -> TExpr c
 integer n = TEConstant (TConstInt (IntLiteral n Unspecified))
 
-double :: Double -> TExpr
+double :: Double -> TExpr c
 double = TEConstant . TConstDouble
 
-binary :: String -> Type -> TExpr -> TExpr -> TExpr
+binary :: String -> Type -> TExpr c -> TExpr c -> TExpr c
 binary name ty left right =
   let inner = TArrow NoLabel ty ty
       operator = TEVar (TArrow NoLabel ty inner) (Path Nothing name)

@@ -10,7 +10,7 @@ import Intermediate.SymbolTable (ConstructorInfo (..), FieldInfo (..), Sibling (
 import Intermediate.Type (Type (..), TypeVar)
 import Intermediate.TypedAst
 
-newtype ExhaustiveTProgram = ExhaustiveTProgram TProgram
+newtype ExhaustiveTProgram = ExhaustiveTProgram (TProgram ())
 
 -- an example value that a match fails to cover
 data Witness
@@ -99,23 +99,23 @@ collectErrors results =
 -- we'll walk the same type tree
 -- in the case of everything being exhaustive, nothing needs to be returned
 -- otherwise, an error string of example cases not matched are returned
-checkExhaustiveness :: TProgram -> Either String ExhaustiveTProgram
+checkExhaustiveness :: TProgram () -> Either String ExhaustiveTProgram
 checkExhaustiveness prog@(TProgram definitions) =
   case collectErrors $ map checkDefinition definitions of
     Right () -> return $ ExhaustiveTProgram prog
     Left errs -> Left $ intercalate "\n" (map renderMatchError errs)
 
-checkDefinition :: TDefinition -> Check
+checkDefinition :: TDefinition () -> Check
 checkDefinition (TDefinitionType _) = return ()
 checkDefinition (TDefinitionExpr expr) = checkExpr expr
 checkDefinition (TDefinitionLet _ bindings) = collectErrors $ map checkBinding bindings
 
 -- the pattern of a let binding must match every value, like a single-case match
-checkBinding :: TLetBinding -> Check
+checkBinding :: TLetBinding () -> Check
 checkBinding (TLetBinding pat expr) =
   collectErrors [checkCases (patternType pat) [TCase pat Nothing expr], checkExpr expr]
 
-checkExpr :: TExpr -> Check
+checkExpr :: TExpr () -> Check
 checkExpr expr = case expr of
   TEConstant _ -> return ()
   TEVar _ _ -> return ()
@@ -133,7 +133,7 @@ checkExpr expr = case expr of
   TESequence left right -> collectErrors $ map checkExpr [left, right]
   TELet _ bindings body -> collectErrors $ checkExpr body : map checkBinding bindings
   -- deliberately applying match and function last
-  TEFunction _ _ defaultExpr cases_ ->
+  TEFunction _ _ _ defaultExpr cases_ ->
     -- the matched type is the pattern's, which differs from the argument's for
     -- optional parameters with a default
     let TCase firstPat _ _ = NE.head cases_
@@ -143,12 +143,12 @@ checkExpr expr = case expr of
     let allCases = NE.toList cases_
      in collectErrors $ checkCases (exprType matchedExpr) allCases : map checkExpr (matchedExpr : caseExprs allCases)
 
-caseExprs :: [TCase] -> [TExpr]
+caseExprs :: [TCase ()] -> [TExpr ()]
 caseExprs = concatMap (\(TCase _ guard body) -> maybe id (:) guard [body])
 
 -- guarded cases never count towards exhaustiveness (like ocaml), but we
 -- remember that they exist so the error can mention them
-checkCases :: Type -> [TCase] -> Check
+checkCases :: Type -> [TCase ()] -> Check
 checkCases matchedTp cases_ =
   let unguarded =
         concatMap
@@ -445,7 +445,7 @@ wrapConstructor (ConstructorInfo name _ _ _ args _) witnesses = case (args, witn
 
 -- returns the indices of the cases that can never match, by position, because the unguarded cases
 -- above them already match everything they would
-uselessCases :: Type -> [TCase] -> [Int]
+uselessCases :: Type -> [TCase c] -> [Int]
 uselessCases matchedTp cases_ =
   [ i
   | (i, TCase pat _ _) <- zip [0 ..] cases_,

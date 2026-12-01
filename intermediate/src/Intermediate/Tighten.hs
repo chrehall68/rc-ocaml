@@ -9,16 +9,16 @@ import Intermediate.TypedAst
 
 type Tighten a = Either String a
 
-tighten :: Loose.TProgram Type -> Tighten TProgram
+tighten :: Loose.TProgram Type -> Tighten (TProgram ())
 tighten (Loose.TProgram definitions) = TProgram <$> mapM definition definitions
 
-definition :: Loose.TDefinition Type -> Tighten TDefinition
+definition :: Loose.TDefinition Type -> Tighten (TDefinition ())
 definition def = case def of
   Loose.TDefinitionType typeDefinition -> pure (TDefinitionType typeDefinition)
   Loose.TDefinitionLet recursive bindings -> TDefinitionLet recursive <$> mapM binding bindings
   Loose.TDefinitionExpr e -> TDefinitionExpr <$> expr e
 
-expr :: Loose.TExpr Type -> Tighten TExpr
+expr :: Loose.TExpr Type -> Tighten (TExpr ())
 expr expression = case expression of
   Loose.TEConstant ty c -> TEConstant <$> constant ty c
   Loose.TEVar ty path -> pure (TEVar ty path)
@@ -39,14 +39,14 @@ expr expression = case expression of
   Loose.TEMatch _ scrutinee cases -> TEMatch <$> expr scrutinee <*> someCases cases
   Loose.TEFunction ty label defaultValue cases -> case ty of
     TArrow _ parameter _ ->
-      TEFunction parameter label <$> mapM expr defaultValue <*> someCases cases
+      TEFunction () parameter label <$> mapM expr defaultValue <*> someCases cases
     _ -> impossible ("a function with type " ++ show ty)
   Loose.TELet _ recursive bindings body -> TELet recursive <$> mapM binding bindings <*> expr body
 
-binding :: Loose.TLetBinding Type -> Tighten TLetBinding
+binding :: Loose.TLetBinding Type -> Tighten (TLetBinding ())
 binding (Loose.TLetBinding pat rhs) = TLetBinding <$> pattern' pat <*> expr rhs
 
-someCases :: [Loose.TCase Type] -> Tighten (NonEmpty TCase)
+someCases :: [Loose.TCase Type] -> Tighten (NonEmpty (TCase ()))
 someCases cases = case nonEmpty cases of
   Just some -> mapM oneCase some
   Nothing -> impossible "no cases"

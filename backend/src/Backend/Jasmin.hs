@@ -10,7 +10,7 @@ import Data.List.NonEmpty (NonEmpty (..))
 import qualified Data.Map.Strict as Map
 import Frontend.Ast (Path (..))
 import Frontend.Tokens (IntLiteral (IntLiteral), IntRepresentation (Unspecified))
-import Intermediate.MatchChecker (ExhaustiveTProgram (..))
+import Intermediate.FreeVariables (CapturedTProgram (..))
 import Intermediate.Type (ArgLabel (..), Type (..))
 import Intermediate.TypedAst
 import Numeric (showHex)
@@ -24,8 +24,8 @@ import Numeric (showHex)
 -- Each function becomes its own class, named after the main class (for example,
 -- "Program$0"), which extends the shared "AbstractClosure$" class. Arguments and
 -- results are boxed only when they cross an apply call.
-generateJasmin :: String -> ExhaustiveTProgram -> Either String [(String, String)]
-generateJasmin className (ExhaustiveTProgram (TProgram definitions)) = do
+generateJasmin :: String -> CapturedTProgram -> Either String [(String, String)]
+generateJasmin className (CapturedTProgram (TProgram definitions)) = do
   unless (validClassName className) $ Left ("Invalid JVM class name " ++ show className)
   ((_, code), finalState) <- runStateT (foldM emitDefinition (Map.empty, mempty) definitions) (Supply className 1 0 0 [])
   mainMethod <- method "public static main([Ljava/lang/String;)V" (nextLocal finalState) code "return"
@@ -48,7 +48,7 @@ validClassName = validPart False
             _ : remaining -> validPart True remaining
     identifierStart c = isAsciiLower c || isAsciiUpper c || c == '_' || c == '$'
 
-emitDefinition :: (Env, Code) -> TDefinition -> Emit (Env, Code)
+emitDefinition :: (Env, Code) -> TDefinition Captures -> Emit (Env, Code)
 emitDefinition (env, code) definition = case definition of
   TDefinitionType _ -> pure (env, code)
   TDefinitionLet recursive bindings -> do
@@ -58,7 +58,7 @@ emitDefinition (env, code) definition = case definition of
     expressionCode <- emitDiscarded env expression
     pure (env, code <> expressionCode)
 
-emitBindings :: Env -> Bool -> [TLetBinding] -> Emit (Env, Code)
+emitBindings :: Env -> Bool -> [TLetBinding Captures] -> Emit (Env, Code)
 emitBindings env recursive bindings = do
   when recursive $ reject "recursive bindings"
   -- A parallel let group evaluates its RHSs in the original environment.
@@ -76,18 +76,18 @@ emitBindings env recursive bindings = do
         pure (newEnv, code <> rhsCode)
       _ -> reject "destructuring bindings"
 
-emitDiscarded :: Env -> TExpr -> Emit Code
+emitDiscarded :: Env -> TExpr Captures -> Emit Code
 emitDiscarded env expression = do
   code <- emitExpr env expression
   valueKind <- kind (exprType expression)
   pure (code <> discard valueKind)
 
-emitExpected :: Env -> Type -> TExpr -> Emit Code
+emitExpected :: Env -> Type -> TExpr Captures -> Emit Code
 emitExpected env ty expression = do
   requireType ty (exprType expression)
   emitExpr env expression
 
-emitExpr :: Env -> TExpr -> Emit Code
+emitExpr :: Env -> TExpr Captures -> Emit Code
 emitExpr env expression = case expression of
   TEConstant constant -> emitConstant constant
   TEVar ty (Path Nothing name) -> case Map.lookup name env of
@@ -165,11 +165,11 @@ emitExpr env expression = case expression of
   TEFieldAccess {} -> reject "record field access"
   TEFieldAssignment {} -> reject "record field assignment"
   TEMatch {} -> reject "pattern matching"
-  TEFunction argument NoLabel Nothing (TCase (TPVariable _ name) Nothing body :| []) ->
+  TEFunction _ argument NoLabel Nothing (TCase (TPVariable _ name) Nothing body :| []) ->
     emitFunction emitExpected env name argument (exprType body) body
   TEFunction {} -> reject "function values with labels, defaults, or pattern parameters"
 
-emitApply :: Env -> TExpr -> Emit Code
+emitApply :: Env -> TExpr Captures -> Emit Code
 emitApply env application = case application of
   TEApply result (TEApply _ (TEVar _ (Path Nothing name)) left) right
     | Map.notMember name env,

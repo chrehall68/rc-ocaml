@@ -5,6 +5,9 @@
 -- branches of an if have the same type), but those are still guaranteed to agree
 -- since the ast passed type checking
 -- It also doesn't guarantee that matches are exhaustive
+--
+-- The type parameter c is what each function node records about its captures:
+-- () after type checking, and Captures once they've been found.
 
 -- This AST also lowers some language constructs:
 --   - f a b                     -> TEApply (TEApply f a) b
@@ -47,49 +50,53 @@ data TConstant
     TConstVariant ConstructorInfo NamedType
   deriving (Show, Eq)
 
-data TExpr
+-- the variables a function captures, with the types they were bound at
+type Captures = [(String, Type)]
+
+data TExpr c
   = TEConstant TConstant
   | -- a (potentially module-qualified) value name, including operators like (+)
     TEVar Type Path
   | -- constructor applied to its argument; constant constructors stay in TEConstant
     -- a constructor with several arguments takes them as one tuple
-    TEVariant NamedType ConstructorInfo TExpr
+    TEVariant NamedType ConstructorInfo (TExpr c)
   | -- a tuple always has at least two elements
-    TETuple TExpr TExpr [TExpr]
+    TETuple (TExpr c) (TExpr c) [TExpr c]
   | -- element type, elements
-    TEArray Type (NonEmpty TExpr)
+    TEArray Type (NonEmpty (TExpr c))
   | -- source record, changed fields; record literals have no source
-    TERecord NamedType (Maybe TExpr) [(Path, TExpr)]
+    TERecord NamedType (Maybe (TExpr c)) [(Path, TExpr c)]
   | -- result type, function, argument
     -- labeled arguments are reordered to match the function's parameter order,
     -- and omitted optional arguments are filled in with None
-    TEApply Type TExpr TExpr
+    TEApply Type (TExpr c) (TExpr c)
   | -- field type, record, field
-    TEFieldAccess Type TExpr Path
+    TEFieldAccess Type (TExpr c) Path
   | -- record, field, value; always unit
-    TEFieldAssignment TExpr Path TExpr
+    TEFieldAssignment (TExpr c) Path (TExpr c)
   | -- if is cond then else
-    TEIf TExpr TExpr TExpr
+    TEIf (TExpr c) (TExpr c) (TExpr c)
   | -- while is cond body; always unit
-    TEWhile TExpr TExpr
+    TEWhile (TExpr c) (TExpr c)
   | -- loop variable, start, end, isTo, body; always unit
-    TEFor String TExpr TExpr Bool TExpr
+    TEFor String (TExpr c) (TExpr c) Bool (TExpr c)
   | -- left right
-    TESequence TExpr TExpr
-  | TEMatch TExpr (NonEmpty TCase)
+    TESequence (TExpr c) (TExpr c)
+  | TEMatch (TExpr c) (NonEmpty (TCase c))
   | -- a one-argument function that matches its argument against the cases
     -- the type is the argument's, as passed by the caller
+    -- what it captures, argument type, label, default, cases
     -- the default is only present for optional parameters, e.g. ?(x = 1)
-    TEFunction Type ArgLabel (Maybe TExpr) (NonEmpty TCase)
+    TEFunction c Type ArgLabel (Maybe (TExpr c)) (NonEmpty (TCase c))
   | -- isRec, bindings, body
-    TELet Bool [TLetBinding] TExpr
+    TELet Bool [TLetBinding c] (TExpr c)
   deriving (Show, Eq)
 
 -- pattern, guard, body
-data TCase = TCase TPattern (Maybe TExpr) TExpr
+data TCase c = TCase TPattern (Maybe (TExpr c)) (TExpr c)
   deriving (Show, Eq)
 
-data TLetBinding = TLetBinding TPattern TExpr
+data TLetBinding c = TLetBinding TPattern (TExpr c)
   deriving (Show, Eq)
 
 data TPattern
@@ -117,14 +124,14 @@ data TPattern
   | TPException Type TPattern
   deriving (Show, Eq)
 
-data TDefinition
+data TDefinition c
   = TDefinitionType TypeDefinition
   | -- isRec, bindings
-    TDefinitionLet Bool [TLetBinding]
-  | TDefinitionExpr TExpr
+    TDefinitionLet Bool [TLetBinding c]
+  | TDefinitionExpr (TExpr c)
   deriving (Show, Eq)
 
-newtype TProgram = TProgram [TDefinition]
+newtype TProgram c = TProgram [TDefinition c]
   deriving (Show, Eq)
 
 namedType :: NamedType -> Type
@@ -147,7 +154,7 @@ constantType constant = case constant of
 -- the type of an expression
 -- for TEApply, it is the result of the application,
 -- while for TEFunction it is the whole arrow type
-exprType :: TExpr -> Type
+exprType :: TExpr c -> Type
 exprType expression = case expression of
   TEConstant constant -> constantType constant
   TEVar ty _ -> ty
@@ -163,7 +170,7 @@ exprType expression = case expression of
   TEFor {} -> TUnit
   TESequence _ second -> exprType second
   TEMatch _ (TCase _ _ body :| _) -> exprType body
-  TEFunction parameter label _ (TCase _ _ body :| _) -> TArrow label parameter (exprType body)
+  TEFunction _ parameter label _ (TCase _ _ body :| _) -> TArrow label parameter (exprType body)
   TELet _ _ body -> exprType body
 
 patternType :: TPattern -> Type
