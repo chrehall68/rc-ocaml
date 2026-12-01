@@ -1,7 +1,10 @@
 -- Functions are represented as closure classes, one for each function.
 -- they have a field for each captured variable, and a unary apply method
 module Backend.Jasmin.Function
-  ( emitFunction,
+  ( Closure,
+    emitFunction,
+    createClosure,
+    fillClosure,
     emitCall,
     baseClass,
   )
@@ -63,7 +66,13 @@ capture position (name, ty) = do
     UnitValue -> Nothing
     _ -> Just field
 
--- emit a class for the function, and code that creates an instance of it.
+-- the class generated for a function, and what its instances capture
+data Closure = Closure String [Capture]
+
+fieldReference :: String -> Field -> String
+fieldReference className (Field fieldName fieldType) = className ++ "/" ++ fieldName ++ " " ++ fieldType
+
+-- emit a class for the function.
 -- it'll look something like this.
 {-
   public class ProgramName$identifier {
@@ -75,12 +84,11 @@ capture position (name, ty) = do
   }
 -}
 
-emitFunction :: Compile -> Env -> Captures -> String -> Type -> Type -> TExpr Captures -> Emit Code
-emitFunction compile env captured name argument result body = do
+emitFunction :: Compile -> Captures -> String -> Type -> Type -> TExpr Captures -> Emit Closure
+emitFunction compile captured name argument result body = do
   captures <- mapM (uncurry capture) (zip [0 ..] captured)
   outer <- get
   let className = programName outer ++ "$" ++ show (nextClosure outer)
-      fieldOf (Field fieldName fieldType) = className ++ "/" ++ fieldName ++ " " ++ fieldType
   -- in apply, local 0 is this and local 1 is the boxed argument
   put outer {nextLocal = 2, nextClosure = nextClosure outer + 1}
   -- apply starts by copying the fields into locals, so that the body only has
@@ -92,7 +100,7 @@ emitFunction compile env captured name argument result body = do
           Just f@(Field _ fieldType) ->
             let size = if fieldType `elem` ["J", "D"] then 2 else 1
              in instruction 1 "aload 0"
-                  <> instruction (size - 1) ("getfield " ++ fieldOf f)
+                  <> instruction (size - 1) ("getfield " ++ fieldReference className f)
                   <> access "store" (-1) local
     pure ((captureName, local), load)
   local <- freshLocal argument
@@ -118,22 +126,32 @@ emitFunction compile env captured name argument result body = do
             ++ [""]
             ++ applyMethod
   put inner {nextLocal = nextLocal outer, closures = (className, source) : closures inner}
-  -- back in the surrounding method, create the closure and then fill its fields
-  fill <- forM captures $ \(Capture captureName ty field) -> case field of
+  pure (Closure className captures)
+
+-- create an instance of the closure and leave it on the stack. its fields still
+-- need to be filled before it can be applied.
+createClosure :: Closure -> Code
+createClosure (Closure className _) =
+  instruction 1 ("new " ++ className)
+    <> instruction 1 "dup"
+    <> instruction (-1) ("invokespecial " ++ className ++ "/<init>()V")
+
+-- copy the captured values from the surrounding method into the fields of the
+-- instance on top of the stack, leaving it there.
+-- we have this as a separate function from creating a closure so that we can have
+-- mutually-recursive functions
+fillClosure :: Env -> Closure -> Emit Code
+fillClosure env (Closure className captures) =
+  fmap mconcat . forM captures $ \(Capture captureName ty field) -> case field of
     Nothing -> pure mempty
     Just f -> case Map.lookup captureName env of
-      Just local'@(Local boundType valueKind _) -> do
+      Just local@(Local boundType valueKind _) -> do
         requireLocalType ty boundType
         pure $
           instruction 1 "dup"
-            <> access "load" 1 local'
-            <> instruction (-(1 + width valueKind)) ("putfield " ++ fieldOf f)
+            <> access "load" 1 local
+            <> instruction (-(1 + width valueKind)) ("putfield " ++ fieldReference className f)
       Nothing -> reject ("capturing the unbound value " ++ show captureName)
-  pure $
-    instruction 1 ("new " ++ className)
-      <> instruction 1 "dup"
-      <> instruction (-1) ("invokespecial " ++ className ++ "/<init>()V")
-      <> mconcat fill
 
 -- apply a function value to an argument, where result is the resulting type of the application.
 emitCall :: Compile -> Env -> Type -> TExpr Captures -> TExpr Captures -> Emit Code

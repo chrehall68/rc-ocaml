@@ -60,8 +60,8 @@ emitDefinition (env, code) definition = case definition of
     pure (env, code <> expressionCode)
 
 emitBindings :: Env -> Bool -> [TLetBinding Captures] -> Emit (Env, Code)
-emitBindings env recursive bindings = do
-  when recursive $ reject "recursive bindings"
+emitBindings env True bindings = emitRecursiveBindings env bindings
+emitBindings env False bindings =
   -- A parallel let group evaluates its RHSs in the original environment.
   foldM bind (env, mempty) bindings
   where
@@ -76,6 +76,36 @@ emitBindings env recursive bindings = do
         rhsCode <- emitDiscarded env rhs
         pure (newEnv, code <> rhsCode)
       _ -> reject "destructuring bindings"
+
+emitRecursiveBindings :: Env -> [TLetBinding Captures] -> Emit (Env, Code)
+emitRecursiveBindings env bindings = do
+  -- recursive functions can capture themselves and each other, so we create every
+  -- closure first, then populate their (potentially recursive) references
+  created <- mapM create bindings
+  let newEnv = Map.union (Map.fromList [(name, local) | (name, local, _, _) <- created]) env
+  fillCode <- mapM (fill newEnv) created
+  pure (newEnv, mconcat [code | (_, _, _, code) <- created] <> mconcat fillCode)
+  where
+    create (TLetBinding pat rhs) = case pat of
+      TPVariable ty name -> do
+        requireType ty (exprType rhs)
+        closure <- case rhs of
+          TEFunction {} -> emitClosure rhs
+          -- TODO: ugh we need to reject these somehow in our intermediate tier
+          _ -> reject "recursive bindings of values other than functions"
+        local <- freshLocal ty
+        pure (name, local, closure, createClosure closure <> access "store" (-1) local)
+      _ -> reject "destructuring bindings"
+    fill newEnv (_, local, closure, _) = do
+      code <- fillClosure newEnv closure
+      pure (access "load" 1 local <> code <> instruction (-1) "pop")
+
+-- emit the class for a function expression
+emitClosure :: TExpr Captures -> Emit Closure
+emitClosure function = case function of
+  TEFunction captures argument NoLabel Nothing (TCase (TPVariable _ name) Nothing body :| []) ->
+    emitFunction emitExpected captures name argument (exprType body) body
+  _ -> reject "function values with labels, defaults, or pattern parameters"
 
 emitDiscarded :: Env -> TExpr Captures -> Emit Code
 emitDiscarded env expression = do
@@ -165,9 +195,10 @@ emitExpr env expression = case expression of
   TEFieldAccess {} -> reject "record field access"
   TEFieldAssignment {} -> reject "record field assignment"
   TEMatch {} -> reject "pattern matching"
-  TEFunction captures argument NoLabel Nothing (TCase (TPVariable _ name) Nothing body :| []) ->
-    emitFunction emitExpected env captures name argument (exprType body) body
-  TEFunction {} -> reject "function values with labels, defaults, or pattern parameters"
+  TEFunction {} -> do
+    closure <- emitClosure expression
+    fillCode <- fillClosure env closure
+    pure (createClosure closure <> fillCode)
 
 emitApply :: Env -> TExpr Captures -> Emit Code
 emitApply env application = case application of

@@ -113,6 +113,19 @@ main = hspec $ describe "generateJasmin" $ do
       code `shouldContain` "  aload 0\n  getfield Program$0/c0_s Ljava/lang/String;\n  astore 2\n"
       code `shouldContain` "  aload 2\n  putfield Program$1/c0_s Ljava/lang/String;\n"
 
+  it "creates and binds a recursive closure before filling it, so it can capture itself" $
+    withCode (compile "let rec f x = f x") $ \code ->
+      code `shouldContain` "  invokespecial Program$0/<init>()V\n  astore 1\n  aload 1\n  dup\n  aload 1\n  putfield Program$0/c0_f LAbstractClosure$;\n  pop\n"
+
+  it "creates every closure of a recursive group before filling any of them" $
+    withCode (compile "let rec f x = g x and g y = f y") $ \code -> do
+      code `shouldContain` "  astore 1\n  new Program$1\n  dup\n  invokespecial Program$1/<init>()V\n  astore 2\n  aload 1\n"
+      code `shouldContain` "  aload 2\n  putfield Program$0/c0_g LAbstractClosure$;\n"
+      code `shouldContain` "  aload 1\n  putfield Program$1/c0_f LAbstractClosure$;\n"
+
+  it "rejects recursive values other than functions" $
+    compile "let rec x = 1" `shouldSatisfy` either (isInfixOf "other than functions") (const False)
+
   it "gives no field to a captured unit" $
     withCode (compile "let u = ();; let f x = u") $ \code ->
       code `shouldNotContain` ".field"
