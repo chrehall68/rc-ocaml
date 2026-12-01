@@ -389,7 +389,7 @@ lowerExpr expr =
           unifyOrRollback desired (exprAnnotation typedValue)
         unifyOrRollback fieldTp (exprAnnotation typedValue)
         return (path, typedValue)
-      return $ TERecord recordType typedSource typedFields
+      return $ TERecord recordType firstInfo typedSource typedFields
     Ast.ExprFunctionApplication func args -> do
       typedFunc <- lowerExpr func
       -- then the application needs to work
@@ -442,10 +442,10 @@ lowerExpr expr =
       return $ TEApply (TVar outputType) (TEApply rhs (reference symtab opType (Ast.Path Nothing op)) typedLeft) typedRight
     Ast.ExprFieldAccess recordExpr field -> do
       typedRecord <- lowerExpr recordExpr
-      (_, recordType, fieldTp) <- instantiateField field
+      (info, recordType, fieldTp) <- instantiateField field
       -- the field tells us what record type the expression has to be
       unifyOrRollback recordType (exprAnnotation typedRecord)
-      return $ TEFieldAccess fieldTp typedRecord field
+      return $ TEFieldAccess fieldTp info typedRecord field
     Ast.ExprFieldAssignment recordExpr field valueExpr -> do
       typedRecord <- lowerExpr recordExpr
       (info, recordType, fieldTp) <- instantiateField field
@@ -456,7 +456,7 @@ lowerExpr expr =
       typedValue <- lowerExpr valueExpr
       unifyOrRollback fieldTp (exprAnnotation typedValue)
       -- assigning evaluates to ()
-      return $ TEFieldAssignment TUnit typedRecord field typedValue
+      return $ TEFieldAssignment TUnit info typedRecord field typedValue
     -- TODO: arrays and string accesses
     Ast.ExprIf {Ast.cond = cond, Ast.thenExpr = thenExpr, Ast.elseExpr = maybeElseExpr} -> do
       -- need cond to resolve to boolean

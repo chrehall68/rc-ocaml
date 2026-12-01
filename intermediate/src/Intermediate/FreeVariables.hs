@@ -56,11 +56,11 @@ annotate scope expression = case expression of
   TETuple first second rest -> TETuple <$> go first <*> go second <*> traverse go rest
   TEArray ty elements -> TEArray ty <$> traverse go elements
   -- field names aren't variables
-  TERecord ty source fields -> TERecord ty <$> traverse go source <*> traverse (traverse go) fields
+  TERecord ty info source fields -> TERecord ty info <$> traverse go source <*> traverse (traverse go) fields
   TEApply ty function argument -> TEApply ty <$> go function <*> go argument
-  TEFieldAccess ty record field -> (\record' -> TEFieldAccess ty record' field) <$> go record
-  TEFieldAssignment record field value ->
-    (\record' value' -> TEFieldAssignment record' field value') <$> go record <*> go value
+  TEFieldAccess ty info record field -> (\record' -> TEFieldAccess ty info record' field) <$> go record
+  TEFieldAssignment info record field value ->
+    (\record' value' -> TEFieldAssignment info record' field value') <$> go record <*> go value
   TEIf condition yes no -> TEIf <$> go condition <*> go yes <*> go no
   TEWhile condition body -> TEWhile <$> go condition <*> go body
   -- the loop variable is only in scope in the body

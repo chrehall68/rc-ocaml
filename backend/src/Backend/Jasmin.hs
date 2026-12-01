@@ -14,7 +14,7 @@ import Data.List.NonEmpty (NonEmpty (..))
 import qualified Data.Map.Strict as Map
 import Frontend.Ast (Path (..))
 import Intermediate.FreeVariables (CapturedTProgram (..))
-import Intermediate.SymbolTable (ConstructorInfo (..))
+import Intermediate.SymbolTable (ConstructorInfo (..), FieldInfo (..))
 import Intermediate.Type (Type (..))
 import Intermediate.TypedAst
 
@@ -194,9 +194,16 @@ emitExpr env expression = case expression of
   TETuple first second rest ->
     emitObject (-1) (map (emitBoxed env) (first : second : rest))
   TEArray {} -> reject "nonempty arrays"
-  TERecord {} -> reject "records"
-  TEFieldAccess {} -> reject "record field access"
-  TEFieldAssignment {} -> reject "record field assignment"
+  -- a record is an object holding its fields in declaration order
+  TERecord _ info source given -> emitRecord env info source given
+  TEFieldAccess ty info record field -> do
+    recordCode <- emitBoxed env record
+    unboxCode <- unbox ty
+    pure (recordCode <> fieldsOf <> loadIndex (fieldIndex info field) <> instruction (-1) "aaload" <> unboxCode)
+  TEFieldAssignment info record field value -> do
+    recordCode <- emitBoxed env record
+    valueCode <- emitBoxed env value
+    pure (recordCode <> fieldsOf <> loadIndex (fieldIndex info field) <> valueCode <> instruction (-3) "aastore")
   TEMatch scrutinee cases -> do
     scrutineeCode <- emitBoxed env scrutinee
     casesCode <- emitCases emitExpr env cases
@@ -205,6 +212,31 @@ emitExpr env expression = case expression of
     closure <- emitClosure expression
     fillCode <- fillClosure env closure
     pure (createClosure closure <> fillCode)
+
+-- replace the record object on top of the stack with its array of fields
+fieldsOf :: Code
+fieldsOf =
+  instruction 0 "checkcast OCamlObject"
+    <> instruction 0 "getfield OCamlObject/fields [Ljava/lang/Object;"
+
+loadIndex :: Int -> Code
+loadIndex index = instruction 1 ("ldc " ++ show index)
+
+-- every field is evaluated in declaration order. with `{source with ...}`, the
+-- fields that aren't given are copied from the source, which is evaluated first
+emitRecord :: Env -> FieldInfo -> Maybe (TExpr Captures) -> [(Path, TExpr Captures)] -> Emit Code
+emitRecord env info source given = do
+  sourceLocal <- freshTemporary
+  sourceCode <- case source of
+    Nothing -> pure mempty
+    Just expression -> do
+      code <- emitBoxed env expression
+      pure (code <> access "store" (-1) sourceLocal)
+  let field index name = case [value | (Path _ given', value) <- given, given' == name] of
+        value : _ -> emitBoxed env value
+        [] -> pure (access "load" 1 sourceLocal <> fieldsOf <> loadIndex index <> instruction (-1) "aaload")
+  objectCode <- emitObject 0 (zipWith field [0 ..] (recordFields info))
+  pure (sourceCode <> objectCode)
 
 -- an expression's value as an object
 emitBoxed :: Env -> TExpr Captures -> Emit Code

@@ -75,15 +75,15 @@ data TExpr c
   | -- element type, elements
     TEArray Type (NonEmpty (TExpr c))
   | -- source record, changed fields; record literals have no source
-    TERecord NamedType (Maybe (TExpr c)) [(Path, TExpr c)]
+    TERecord NamedType FieldInfo (Maybe (TExpr c)) [(Path, TExpr c)]
   | -- result type, function, argument
     -- labeled arguments are reordered to match the function's parameter order,
     -- and omitted optional arguments are filled in with None
     TEApply Type (TExpr c) (TExpr c)
   | -- field type, record, field
-    TEFieldAccess Type (TExpr c) Path
+    TEFieldAccess Type FieldInfo (TExpr c) Path
   | -- record, field, value; always unit
-    TEFieldAssignment (TExpr c) Path (TExpr c)
+    TEFieldAssignment FieldInfo (TExpr c) Path (TExpr c)
   | -- if is cond then else
     TEIf (TExpr c) (TExpr c) (TExpr c)
   | -- while is cond body; always unit
@@ -172,9 +172,9 @@ exprType expression = case expression of
   TEVariant ty _ _ -> namedType ty
   TETuple first second rest -> TTuple (map exprType (first : second : rest))
   TEArray element _ -> arrayType element
-  TERecord ty _ _ -> namedType ty
+  TERecord ty _ _ _ -> namedType ty
   TEApply ty _ _ -> ty
-  TEFieldAccess ty _ _ -> ty
+  TEFieldAccess ty _ _ _ -> ty
   TEFieldAssignment {} -> TUnit
   TEIf _ yes _ -> exprType yes
   TEWhile _ _ -> TUnit

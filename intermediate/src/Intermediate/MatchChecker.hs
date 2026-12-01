@@ -124,11 +124,11 @@ checkExpr expr = case expr of
   TEVariant _ _ inner -> checkExpr inner
   TETuple e1 e2 rest -> collectErrors $ map checkExpr (e1 : e2 : rest)
   TEArray _ exprs -> collectErrors $ map checkExpr $ NE.toList exprs
-  TERecord _ (Just source) rest -> collectErrors $ map checkExpr $ source : (map snd rest)
-  TERecord _ _ rest -> collectErrors $ map checkExpr $ map snd rest
+  TERecord _ _ (Just source) rest -> collectErrors $ map checkExpr $ source : (map snd rest)
+  TERecord _ _ _ rest -> collectErrors $ map checkExpr $ map snd rest
   TEApply _ fn arg -> collectErrors $ map checkExpr [fn, arg]
-  TEFieldAccess _ source _ -> checkExpr source
-  TEFieldAssignment source _ val -> collectErrors $ map checkExpr [source, val]
+  TEFieldAccess _ _ source _ -> checkExpr source
+  TEFieldAssignment _ source _ val -> collectErrors $ map checkExpr [source, val]
   TEIf cond then_ else_ -> collectErrors $ map checkExpr [cond, then_, else_]
   TEWhile cond body -> collectErrors $ map checkExpr [cond, body]
   TEFor _ start end _ body -> collectErrors $ map checkExpr [start, end, body]

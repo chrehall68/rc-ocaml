@@ -34,6 +34,12 @@ bindPattern failure env pat = case pat of
     fields <- freshTemporary
     (newEnv, elementsCode) <- foldM (element fields) (env, mempty) (zip [0 ..] (first : second : rest))
     pure (newEnv, loadFields <> access "store" (-1) fields <> elementsCode)
+  -- a record is matched like a tuple, but only the fields that are given
+  TPRecord _ info given -> do
+    fields <- freshTemporary
+    let indexed = [(fieldIndex info path, fieldPattern) | (path, fieldPattern) <- given]
+    (newEnv, elementsCode) <- foldM (element fields) (env, mempty) indexed
+    pure (newEnv, loadFields <> access "store" (-1) fields <> elementsCode)
   TPVariant _ info inner -> do
     object <- freshTemporary
     let load = access "load" 1 object
@@ -52,7 +58,7 @@ bindPattern failure env pat = case pat of
           <> loadElement 0
           <> innerCode
       )
-  _ -> reject "record, array, lazy, exception or polymorphic variant patterns"
+  _ -> reject "array, lazy, exception or polymorphic variant patterns"
   where
     discarded = instruction (-1) "pop"
     element fields (current, code) (index, elementPattern) = case elementPattern of

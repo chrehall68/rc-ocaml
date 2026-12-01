@@ -50,13 +50,13 @@ data TExpr t
     TETuple t (TExpr t) (TExpr t) [TExpr t]
   | TEArray t (NonEmpty (TExpr t))
   | -- source record, changed fields; record literals have no source
-    TERecord t (Maybe (TExpr t)) [(Path, TExpr t)]
+    TERecord t FieldInfo (Maybe (TExpr t)) [(Path, TExpr t)]
   | -- function, argument
     -- labeled arguments are reordered to match the function's parameter order,
     -- and omitted optional arguments are filled in with None
     TEApply t (TExpr t) (TExpr t)
-  | TEFieldAccess t (TExpr t) Path
-  | TEFieldAssignment t (TExpr t) Path (TExpr t)
+  | TEFieldAccess t FieldInfo (TExpr t) Path
+  | TEFieldAssignment t FieldInfo (TExpr t) Path (TExpr t)
   | -- if is cond then else
     TEIf t (TExpr t) (TExpr t) (TExpr t)
   | -- while is cond body
@@ -125,10 +125,10 @@ exprAnnotation e = case e of
   TEVariant t _ _ -> t
   TETuple t _ _ _ -> t
   TEArray t _ -> t
-  TERecord t _ _ -> t
+  TERecord t _ _ _ -> t
   TEApply t _ _ -> t
-  TEFieldAccess t _ _ -> t
-  TEFieldAssignment t _ _ _ -> t
+  TEFieldAccess t _ _ _ -> t
+  TEFieldAssignment t _ _ _ _ -> t
   TEIf t _ _ _ -> t
   TEWhile t _ _ -> t
   TEFor t _ _ _ _ _ -> t

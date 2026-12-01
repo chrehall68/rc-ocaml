@@ -1,13 +1,15 @@
 -- Code that creates values which don't depend on any other expressions.
-module Backend.Jasmin.Value (emitConstant, emitObject) where
+module Backend.Jasmin.Value (emitConstant, emitObject, fieldIndex) where
 
 import Backend.Jasmin.Code
 import Backend.Jasmin.Emit
 import Control.Monad (when)
 import Control.Monad.State.Strict (lift)
 import Data.Char (ord)
+import Data.List (elemIndex)
+import Frontend.Ast (Path (..))
 import Frontend.Tokens (IntLiteral (IntLiteral), IntRepresentation (Unspecified))
-import Intermediate.SymbolTable (ConstructorInfo (..))
+import Intermediate.SymbolTable (ConstructorInfo (..), FieldInfo (..))
 import Intermediate.TypedAst
 import Numeric (showHex)
 
@@ -33,6 +35,12 @@ emitObject variantId fields = do
           <> instruction 1 ("ldc " ++ show (index :: Int))
           <> fieldCode
           <> instruction (-3) "aastore"
+
+-- where the field is in the record's array of fields
+fieldIndex :: FieldInfo -> Path -> Int
+fieldIndex info (Path _ name) = case elemIndex name (recordFields info) of
+  Just index -> index
+  Nothing -> error ("field not in its record: " ++ name)
 
 emitConstant :: TConstant -> Emit Code
 emitConstant constant = case constant of
