@@ -84,7 +84,7 @@ fieldReference className (Field fieldName fieldType) = className ++ "/" ++ field
   }
 -}
 
-emitFunction :: Compile -> Captures -> String -> Type -> Type -> TExpr Captures -> Emit Closure
+emitFunction :: Compile -> Captures -> Maybe String -> Type -> Type -> TExpr Captures -> Emit Closure
 emitFunction compile captured name argument result body = do
   captures <- mapM (uncurry capture) (zip [0 ..] captured)
   outer <- get
@@ -105,7 +105,9 @@ emitFunction compile captured name argument result body = do
     pure ((captureName, local), load)
   local <- freshLocal argument
   unboxCode <- unbox argument
-  let bodyEnv = Map.insert name local (Map.fromList (map fst loaded))
+  let capturedEnv = Map.fromList (map fst loaded)
+      -- a () parameter has no name to bind
+      bodyEnv = maybe capturedEnv (\parameterName -> Map.insert parameterName local capturedEnv) name
   bodyCode <- compile bodyEnv result body
   boxCode <- box result
   let code =
@@ -156,7 +158,9 @@ fillClosure env (Closure className captures) =
 -- apply a function value to an argument, where result is the resulting type of the application.
 emitCall :: Compile -> Env -> Type -> TExpr Captures -> TExpr Captures -> Emit Code
 emitCall compile env result function argument = case exprType function of
-  ty@(TArrow NoLabel parameter output) -> do
+  -- the type annotator rejects missing or misplaced labels, and puts labeled
+  -- arguments in the order of the parameters
+  ty@(TArrow argLabel parameter output) | isSupported argLabel -> do
     requireType output result
     functionCode <- compile env ty function
     argumentCode <- compile env parameter argument
@@ -169,3 +173,7 @@ emitCall compile env result function argument = case exprType function of
         <> instruction (-1) ("invokevirtual " ++ closureBase ++ "/" ++ applySignature)
         <> unboxCode
   ty -> reject ("application of a value with type " ++ show ty)
+  where
+    isSupported argLabel = case argLabel of
+      Optional _ -> False
+      _ -> True

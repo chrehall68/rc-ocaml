@@ -183,6 +183,16 @@ main = hspec $ describe "generateJasmin" $ do
             ++ [name | op <- [minBound .. maxBound], let (name, operand, _) = binarySignature op, operand /= Nothing]
     mapM_ (\name -> compile ("let f = ( " ++ name ++ " )") `shouldSatisfy` either (const False) (not . null)) names
 
+  it "compiles a () parameter without binding anything" $
+    withCode (compile "let f () = 1;; let x = f ()") $ \code ->
+      code `shouldContain` "  aload 1\n  pop\n  ldc2_w 1\n"
+
+  it "compiles labeled parameters like positional ones" $
+    compile "let f ~a ~b = a - b;; let x = f ~b:1 ~a:2" `shouldSatisfy` either (const False) (not . null)
+
+  it "rejects optional parameters" $
+    compile "let f ?x () = 1" `shouldSatisfy` either (isInfixOf "optional or pattern") (const False)
+
   it "gives no field to a captured unit" $
     withCode (compile "let u = ();; let f x = u") $ \code ->
       code `shouldNotContain` ".field"

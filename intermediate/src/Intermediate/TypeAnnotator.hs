@@ -155,13 +155,15 @@ type CallArgs = ([Ast.Expr], Data.Map.Map String Ast.Expr, Data.Map.Map String A
 --   - positional parameters consume the next unlabeled argument
 --   - labeled parameters look their argument up by label
 --   - omitted optional parameters become None if a positional argument follows
-applyCurriedFunction :: TExpr Type -> CallArgs -> LowerAndInferM (TExpr Type)
-applyCurriedFunction curriedFunc args@(unlabeled, labeled, optional) = do
+-- written is the label of every argument of the call, in the order they appear,
+-- which is needed when the function's type isn't known yet
+applyCurriedFunction :: [ArgLabel] -> TExpr Type -> CallArgs -> LowerAndInferM (TExpr Type)
+applyCurriedFunction written curriedFunc args@(unlabeled, labeled, optional) = do
   funcType <- liftTypes $ prune (exprAnnotation curriedFunc)
   let noArgsLeft = null unlabeled && Data.Map.null labeled && Data.Map.null optional
       -- apply the function to an already-typed argument and continue
       applyTyped rhs typedArg remaining =
-        applyCurriedFunction (TEApply rhs curriedFunc typedArg) remaining
+        applyCurriedFunction written (TEApply rhs curriedFunc typedArg) remaining
       -- no argument for this parameter, but later ones have some
       etaExpand label lhs rhs = do
         v <- liftTypes newTypeVar
@@ -204,19 +206,47 @@ applyCurriedFunction curriedFunc args@(unlabeled, labeled, optional) = do
                     let none = TEConstant lhs (TConstVariant (SymTab.builtinConstructor "None"))
                     applyTyped rhs none args
                 | otherwise -> etaExpand label lhs rhs
-    -- we don't know anything about the function (e.g. a lambda parameter),
-    -- so ocaml assumes the call is purely positional
+    -- we don't know anything about the function (e.g. a lambda parameter), so
+    -- like ocaml, its parameters are taken to be the remaining arguments, with
+    -- their labels, in the order they were written
+    --
+    -- NOTE: unlike ocaml, a later call may use another order. Once this has made
+    -- the type an arrow, we can't tell that it was only inferred from a call, so
+    -- later calls are reordered to match it, as for a known function. ocaml
+    -- rejects them ("only allowed when the real type is known"). The result is
+    -- still correct, so this is only more lenient.
     TVar _
-      | not (null unlabeled) && Data.Map.null labeled && Data.Map.null optional -> do
-          argVar <- liftTypes newTypeVar
-          resVar <- liftTypes newTypeVar
-          unifyOrRollback funcType (TArrow NoLabel (TVar argVar) (TVar resVar))
-          applyCurriedFunction curriedFunc args
+      | not noArgsLeft -> do
+          resultType <- TVar <$> liftTypes newTypeVar
+          shape <- foldrM (\label rest -> (\argType -> TArrow label argType rest) <$> unknownArgument label) resultType remainingLabels
+          unifyOrRollback funcType shape
+          applyCurriedFunction written curriedFunc args
     _
       -- successfully used all parameters
       | noArgsLeft -> return curriedFunc
       -- have remaining parameters but don't have a function type
       | otherwise -> throwError $ "Could not apply all arguments to lhs. Remaining arguments: " ++ show unlabeled ++ " and labeled " ++ show labeled ++ " and optional " ++ show optional ++ " to lhs"
+  where
+    -- the labels of the arguments that haven't been used yet, in written order
+    remainingLabels = unused (length (filter (== NoLabel) written) - length unlabeled) written
+    -- positional arguments are used from the first one, so skip that many
+    unused _ [] = []
+    unused used (label : rest) = case label of
+      NoLabel
+        | used > 0 -> unused (used - 1) rest
+        | otherwise -> label : unused used rest
+      Labeled name
+        | Data.Map.member name labeled -> label : unused used rest
+        | otherwise -> unused used rest
+      Optional name
+        | Data.Map.member name optional -> label : unused used rest
+        | otherwise -> unused used rest
+    -- ?x:e passes an option
+    unknownArgument label = do
+      argType <- TVar <$> liftTypes newTypeVar
+      return $ case label of
+        Optional _ -> TCon (builtinTypeName "option") [argType]
+        _ -> argType
 
 consPath :: Ast.Path
 consPath = Ast.Path Nothing "::"
@@ -369,7 +399,15 @@ lowerExpr expr =
       -- ocaml allows this for some reason, but we don't since it makes our life easier
       when (Data.Map.size labeled /= length labeledList || Data.Map.size optional /= length optionalList) $
         throwError "the same label was given more than once in a function application"
-      applyCurriedFunction typedFunc (unlabeled, labeled, optional)
+      let written =
+            map
+              ( \arg -> case arg of
+                  Ast.UnlabeledArgument _ -> NoLabel
+                  Ast.LabeledArgument name _ -> Labeled name
+                  Ast.OptionalArgument name _ -> Optional name
+              )
+              args
+      applyCurriedFunction written typedFunc (unlabeled, labeled, optional)
     Ast.ExprPrefix op prefixExpr -> do
       symtab <- gets symbolTable
       opScheme <- liftEither $ SymTab.resolveValue symtab (Ast.Path Nothing op)
@@ -802,6 +840,23 @@ bindMonomorphic name tp = do
       "variable " ++ name ++ " bound multiple times in this binding"
   modify (\s -> s {symbolTable = SymTab.insertValue (symbolTable s) pathName tp})
 
+-- extract # of parameters, and their names from a function definition
+-- keeping all types inside the TArrows as typevars
+functionShape :: Ast.Expr -> LowerAndInferM Type
+functionShape expr = case expr of
+  Ast.ExprLambda {Ast.parameters = params, Ast.body = body} -> do
+    result <- functionShape body
+    foldrM (\param rest -> (\argument -> TArrow (parameterLabel param) argument rest) <$> unknown) result params
+  Ast.ExprFunction _ -> TArrow NoLabel <$> unknown <*> unknown
+  _ -> unknown
+  where
+    unknown = TVar <$> liftTypes newTypeVar
+    parameterLabel param = case param of
+      Ast.ParameterPattern _ -> NoLabel
+      Ast.ParameterLabel {Ast.label = name} -> Labeled name
+      Ast.ParameterOptional {Ast.label = name} -> Optional name
+      Ast.ParameterOptionalPattern {Ast.label = name} -> Optional name
+
 -- what a let binding binds
 data BindingTarget = BindName String | BindPattern Ast.Pattern
 
@@ -815,10 +870,13 @@ lowerAndInsertBindings isRec letBindings = withScopeRestore False $ do
   when (null letBindings) $ error "impossible"
   let prepared = map prepareBinding letBindings
   -- recursive names are visible while lowering all the right-hand sides
-  recVars <- forM prepared $ \(target, _, _) ->
+  recVars <- forM prepared $ \(target, valueExpr, _) ->
     case target of
       BindName name | isRec -> do
         var <- liftTypes newTypeVar
+        -- calls inside the group need to know the labels to match up arguments
+        shape <- functionShape valueExpr
+        unifyOrRollback (TVar var) shape
         bindMonomorphic name (TVar var)
         return $ Just var
       BindPattern _ | isRec -> throwError "only variables are allowed as the left-hand side of let rec"

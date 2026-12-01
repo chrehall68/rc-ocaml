@@ -104,9 +104,21 @@ emitRecursiveBindings env bindings = do
 -- emit the class for a function expression
 emitClosure :: TExpr Captures -> Emit Closure
 emitClosure function = case function of
-  TEFunction captures argument NoLabel Nothing (TCase (TPVariable _ name) Nothing body :| []) ->
-    emitFunction emitExpected captures name argument (exprType body) body
-  _ -> reject "function values with labels, defaults, or pattern parameters"
+  -- labels only matter for matching up arguments, which has already happened
+  TEFunction captures argument argLabel Nothing (TCase pat Nothing body :| [])
+    | not (isOptional argLabel),
+      Just name <- parameterName pat ->
+        emitFunction emitExpected captures name argument (exprType body) body
+  _ -> reject "function values with optional or pattern parameters"
+  where
+    isOptional argLabel = case argLabel of
+      Optional _ -> True
+      _ -> False
+    -- the name the parameter binds, if it binds one
+    parameterName pat = case pat of
+      TPVariable _ name -> Just (Just name)
+      TPConstant TConstUnit -> Just Nothing
+      _ -> Nothing
 
 emitDiscarded :: Env -> TExpr Captures -> Emit Code
 emitDiscarded env expression = do
