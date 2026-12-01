@@ -12,10 +12,11 @@ where
 
 import Backend.Jasmin.Code
 import Backend.Jasmin.Emit
-import Backend.Jasmin.Pattern
+import Backend.Jasmin.Match
 import Control.Monad (forM)
 import Control.Monad.State.Strict (get, lift, put)
 import Data.Char (isAsciiLower, isAsciiUpper, isDigit)
+import Data.List.NonEmpty (NonEmpty)
 import qualified Data.Map.Strict as Map
 import Intermediate.Type (ArgLabel (..), Type (..))
 import Intermediate.TypedAst
@@ -85,8 +86,8 @@ fieldReference className (Field fieldName fieldType) = className ++ "/" ++ field
   }
 -}
 
-emitFunction :: Compile -> Captures -> TPattern -> Type -> TExpr Captures -> Emit Closure
-emitFunction compile captured parameter result body = do
+emitFunction :: Compile -> Captures -> Type -> Type -> NonEmpty (TCase Captures) -> Emit Closure
+emitFunction compile captured argument result cases = do
   captures <- mapM (uncurry capture) (zip [0 ..] captured)
   outer <- get
   let className = programName outer ++ "$" ++ show (nextClosure outer)
@@ -105,16 +106,15 @@ emitFunction compile captured parameter result body = do
                   <> access "store" (-1) local
     pure ((captureName, local), load)
   let capturedEnv = Map.fromList (map fst loaded)
-  (bodyEnv, parameterCode) <- bindPattern capturedEnv parameter
-  bodyCode <- compile bodyEnv result body
+  mapM_ (\(TCase pat _ _) -> requireType argument (patternType pat)) cases
+  casesCode <- emitCases compile capturedEnv result cases
   boxCode <- box result
   let code =
         foldMap snd loaded
           <> instruction 1 "aload 1"
-          <> parameterCode
-          <> bodyCode
+          <> casesCode
           <> boxCode
-  inner <- get -- gets inner scope since we just compiled bodyCode
+  inner <- get -- gets inner scope since we just compiled casesCode
   applyMethod <- lift (method ("public " ++ applySignature) (nextLocal inner) code "areturn")
   let fields = [".field public " ++ fieldName ++ " " ++ fieldType | Capture _ _ (Just (Field fieldName fieldType)) <- captures]
       source =

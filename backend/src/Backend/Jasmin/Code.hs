@@ -131,6 +131,7 @@ bytecodeSize line
         "areturn",
         "dup",
         "aastore",
-        "aaload"
+        "aaload",
+        "arraylength"
       ]
     localAccess = ["iload", "istore", "lload", "lstore", "dload", "dstore", "aload", "astore"]

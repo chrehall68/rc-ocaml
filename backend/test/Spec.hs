@@ -51,9 +51,8 @@ main = hspec $ describe "generateJasmin" $ do
       code `shouldContain` "  ldc \"a\\u000a\\\"\\\\\\ud83d\\ude42\"\n"
 
   it "returns a diagnostic for an unsupported expression" $ do
-    let oneCase = TCase (TPWildcard TInt) Nothing (integer 1)
-        expression = TEFunction () TInt NoLabel Nothing (oneCase :| [oneCase])
-    generateExpressions [expression] `shouldSatisfy` either (isInfixOf "function values") (const False)
+    let expression = TEArray TInt (integer 1 :| [])
+    generateExpressions [expression] `shouldSatisfy` either (isInfixOf "nonempty arrays") (const False)
 
   it "rejects invalid class names before rendering" $
     generate "example//Program" (TProgram []) `shouldBe` Left "Invalid JVM class name \"example//Program\""

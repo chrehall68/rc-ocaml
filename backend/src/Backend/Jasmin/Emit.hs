@@ -12,6 +12,7 @@ module Backend.Jasmin.Emit
     requireType,
     requireLocalType,
     freshLocal,
+    freshTemporary,
     freshLabel,
     discard,
     access,
@@ -98,6 +99,10 @@ freshLocal ty = do
   let slot = nextLocal supply
   put supply {nextLocal = slot + width valueKind}
   pure (Local ty valueKind slot)
+
+-- a local for an object that doesn't have a name, so its type isn't used
+freshTemporary :: Emit Local
+freshTemporary = freshLocal (TTuple [])
 
 freshLabel :: Emit String
 freshLabel = do

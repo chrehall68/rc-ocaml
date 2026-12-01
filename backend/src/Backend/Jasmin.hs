@@ -4,19 +4,19 @@ import Backend.Jasmin.Builtin
 import Backend.Jasmin.Code
 import Backend.Jasmin.Emit
 import Backend.Jasmin.Function
+import Backend.Jasmin.Match
 import Backend.Jasmin.Pattern
-import Control.Monad (foldM, unless, when)
-import Control.Monad.State.Strict (lift, runStateT)
-import Data.Char (isAsciiLower, isAsciiUpper, isDigit, ord)
+import Backend.Jasmin.Value
+import Control.Monad (foldM, unless)
+import Control.Monad.State.Strict (runStateT)
+import Data.Char (isAsciiLower, isAsciiUpper, isDigit)
 import Data.List.NonEmpty (NonEmpty (..))
 import qualified Data.Map.Strict as Map
 import Frontend.Ast (Path (..))
-import Frontend.Tokens (IntLiteral (IntLiteral), IntRepresentation (Unspecified))
 import Intermediate.FreeVariables (CapturedTProgram (..))
 import Intermediate.SymbolTable (ConstructorInfo (..))
 import Intermediate.Type (ArgLabel (..), Type (..))
 import Intermediate.TypedAst
-import Numeric (showHex)
 
 -- | Emit Jasmin classes as (class name, source) pairs. The first is the main
 -- class, with a static main method. The class name uses JVM internal form (for
@@ -82,7 +82,7 @@ emitBindings env False bindings =
         requireType (patternType pat) (exprType rhs)
         rhsCode <- emitExpr env rhs
         boxCode <- box (exprType rhs)
-        (boundEnv, patternCode) <- bindPattern newEnv pat
+        (boundEnv, patternCode) <- bindPattern Nothing newEnv pat
         pure (boundEnv, code <> rhsCode <> boxCode <> patternCode)
 
 emitRecursiveBindings :: Env -> [TLetBinding Captures] -> Emit (Env, Code)
@@ -112,11 +112,10 @@ emitRecursiveBindings env bindings = do
 emitClosure :: TExpr Captures -> Emit Closure
 emitClosure function = case function of
   -- labels only matter for matching up arguments, which has already happened
-  TEFunction captures argument argLabel Nothing (TCase pat Nothing body :| [])
-    | not (isOptional argLabel) -> do
-        requireType argument (patternType pat)
-        emitFunction emitExpected captures pat (exprType body) body
-  _ -> reject "function values with optional parameters or multiple cases"
+  TEFunction captures argument argLabel Nothing cases@(TCase _ _ body :| _)
+    | not (isOptional argLabel) ->
+        emitFunction emitExpected captures argument (exprType body) cases
+  _ -> reject "function values with optional parameters"
   where
     isOptional argLabel = case argLabel of
       Optional _ -> True
@@ -214,7 +213,10 @@ emitExpr env expression = case expression of
   TERecord {} -> reject "records"
   TEFieldAccess {} -> reject "record field access"
   TEFieldAssignment {} -> reject "record field assignment"
-  TEMatch {} -> reject "pattern matching"
+  TEMatch scrutinee cases -> do
+    scrutineeCode <- emitBoxed env scrutinee
+    casesCode <- emitCases emitExpected env (exprType expression) cases
+    pure (scrutineeCode <> casesCode)
   TEFunction {} -> do
     closure <- emitClosure expression
     fillCode <- fillClosure env closure
@@ -226,83 +228,3 @@ emitBoxed env expression = do
   code <- emitExpr env expression
   boxCode <- box (exprType expression)
   pure (code <> boxCode)
-
--- Create an OCamlObject, where each of the fields leaves one object on the stack
-emitObject :: Int -> [Emit Code] -> Emit Code
-emitObject variantId fields = do
-  assignments <- mapM assign (zip [0 ..] fields)
-  pure $
-    instruction 1 "new OCamlObject"
-      <> instruction 1 "dup"
-      -- the constructor takes the variantId first, then the fields
-      <> instruction 1 ("ldc " ++ show variantId)
-      <> instruction 1 ("ldc " ++ show (length fields))
-      <> instruction 0 "anewarray java/lang/Object"
-      <> mconcat assignments
-      <> instruction (-3) "invokespecial OCamlObject/<init>(I[Ljava/lang/Object;)V"
-  where
-    -- the array is on top of the stack, and stays there
-    assign (index, field) = do
-      fieldCode <- field
-      pure $
-        instruction 1 "dup"
-          <> instruction 1 ("ldc " ++ show (index :: Int))
-          <> fieldCode
-          <> instruction (-3) "aastore"
-
-emitConstant :: TConstant -> Emit Code
-emitConstant constant = case constant of
-  TConstInt (IntLiteral number Unspecified) -> do
-    let n = toInteger number
-    when (n < negate (2 ^ (62 :: Int)) || n >= 2 ^ (62 :: Int)) $
-      lift (Left ("Integer outside signed 63-bit range: " ++ show n))
-    literal 2 (show n) -- we don't actually need the L part
-  TConstInt _ -> reject "integer literals with an explicit size suffix"
-  TConstDouble number
-    | isNaN number -> pure (floatingDivision "dconst_0" "dconst_0")
-    | isInfinite number ->
-        pure (floatingDivision "dconst_1" "dconst_0" <> if number < 0 then instruction 0 "dneg" else mempty)
-    -- without the d, Jasmin reads the number at float precision
-    | otherwise -> literal 2 (show number ++ "d")
-  TConstChar character
-    | ord character <= 255 -> literal 1 (show (ord character))
-    | otherwise -> reject "character literals outside the OCaml byte range"
-  TConstString value -> do
-    let (size, quoted) = jasminString value
-    when (size > 65535) $ lift (Left "String literal exceeds the JVM constant pool entry limit")
-    literal 1 quoted
-  TConstBool boolean ->
-    pure (instruction 1 (if boolean then "iconst_1" else "iconst_0"))
-  TConstUnit -> pure mempty
-  -- ConstantList -> case ty of
-  --   TCon "list" [_] -> pure (instruction 1 "aconst_null")
-  --   _ -> reject ("empty list with type " ++ show ty)
-  TConstEmptyArray _ -> pure (instruction 1 "iconst_0" <> instruction 0 "anewarray java/lang/Object")
-  -- constant constructors have no fields
-  TConstVariant info _ -> emitObject (constructorTag info) []
-  where
-    literal slots operand = do
-      let opcode = if slots == 2 then "ldc2_w " else "ldc "
-      pure (instruction slots (opcode ++ operand))
-    floatingDivision numerator denominator =
-      instruction 2 numerator <> instruction 2 denominator <> instruction (-2) "ddiv"
-
--- Jasmin reads Unicode escapes as UTF-16 code units. The size check uses
--- the modified UTF-8 byte count used by the JVM's CONSTANT_Utf8 entries.
-jasminString :: String -> (Int, String)
-jasminString value = (sum (map bytes value), '"' : concatMap escape value ++ "\"")
-  where
-    bytes c
-      | ord c > 0xffff = 6
-      | ord c > 0x7ff = 3
-      | ord c > 0x7f || c == '\0' = 2
-      | otherwise = 1
-    escape c
-      | c == '"' = "\\\""
-      | c == '\\' = "\\\\"
-      | c >= ' ' && c <= '~' = [c]
-      | ord c <= 0xffff = unicode (ord c)
-      | otherwise =
-          let (high, low) = (ord c - 0x10000) `divMod` 0x400
-           in unicode (0xd800 + high) ++ unicode (0xdc00 + low)
-    unicode n = let digits = showHex n "" in "\\u" ++ replicate (4 - length digits) '0' ++ digits
