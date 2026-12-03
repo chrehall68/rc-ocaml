@@ -114,6 +114,9 @@ spec = do
     it "reports a missing nested tuple" $
       rejectedWith ["not matched: ((false, _), _)"] $
         check "let t = ((true, false), 1);; match t with | ((true, _), _) -> ()"
+    it "checks columns after an unconstrained tuple element" $
+      rejectedWith ["not matched: (true, 1, _)"] $
+        check "type 'a t = Single of 'a | Double of 'a * 'a | Triple of 'a * 'a * 'a\nlet nested_tuple_matching = function | (true, _, 2, Single _) -> () | (true, _, 0, Single _) -> () | (false, _, 0, Single _) -> ()"
     it "does not let a guarded tuple clause make a match exhaustive" $
       rejectedWith [guardNote] $
         check "let t = (true, false);; match t with | (_, _) when true -> ()"

@@ -270,8 +270,11 @@ checkUsefulness (headType : tailTypes) remainingPats (headExamined : tailExamine
                           return $ WCon name (Just WAny) : result
                         else
                           return $ WCon name Nothing : result
-        _ -> Nothing
+        TVar _ -> do
+          result <- checkUsefulness tailTypes wildcardPats tailExamined
+          return $ WAny : result
   | otherwise =
+      -- TODO: plug this in
       -- is a constructed thing
       -- so expand cur type, if possible, and continue matching
       -- on anything that also matches what we match
