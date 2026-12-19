@@ -48,6 +48,7 @@ without bound (free, node) = (free `Set.difference` bound, node)
 -- dfs on the tree where we pass the scope down and the free variables back up.
 annotate :: Scope -> TExpr () -> Free (TExpr Captures)
 annotate scope expression = case expression of
+  TELocated location inner -> TELocated location <$> go inner
   TEConstant constant -> pure (TEConstant constant)
   TEVar ty path@(Path Nothing name) -> (Set.singleton name, TEVar ty path)
   TEVar ty path -> pure (TEVar ty path)
@@ -107,6 +108,7 @@ patternVariables = Map.keysSet . patternBindings
 -- the names that a pattern binds, with their types
 patternBindings :: TPattern -> Map.Map String Type
 patternBindings pat = case pat of
+  TPLocated _ inner -> patternBindings inner
   TPVariable ty name -> Map.singleton name ty
   TPWildcard _ -> Map.empty
   TPConstant _ -> Map.empty

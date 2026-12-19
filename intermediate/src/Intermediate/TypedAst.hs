@@ -27,7 +27,7 @@
 module Intermediate.TypedAst where
 
 import Data.List.NonEmpty (NonEmpty (..))
-import Frontend.Ast (Path, TypeDefinition)
+import Frontend.Ast (Path, SourceSpan, TypeDefinition)
 import Frontend.Tokens (IntLiteral)
 import Intermediate.Builtin
 import Intermediate.SymbolTable (ConstructorInfo, FieldInfo)
@@ -62,8 +62,11 @@ data Builtin e
 -- the variables a function captures, with the types they were bound at
 type Captures = [(String, Type)]
 
+-- Located nodes carry source spans through lowering. Synthetic nodes can
+-- appear without a location wrapper.
 data TExpr c
-  = TEConstant TConstant
+  = TELocated SourceSpan (TExpr c)
+  | TEConstant TConstant
   | -- a (potentially module-qualified) value name, which isn't a builtin
     TEVar Type Path
   | TEBuiltin (Builtin (TExpr c))
@@ -109,7 +112,8 @@ data TLetBinding c = TLetBinding TPattern (TExpr c)
   deriving (Show, Eq)
 
 data TPattern
-  = TPVariable Type String
+  = TPLocated SourceSpan TPattern
+  | TPVariable Type String
   | TPWildcard Type
   | TPConstant TConstant
   | TPAlias TPattern String
@@ -165,6 +169,7 @@ constantType constant = case constant of
 -- while for TEFunction it is the whole arrow type
 exprType :: TExpr c -> Type
 exprType expression = case expression of
+  TELocated _ inner -> exprType inner
   TEConstant constant -> constantType constant
   TEVar ty _ -> ty
   TEBuiltin (Unary op _) -> let (_, _, result) = unarySignature op in result
@@ -186,6 +191,7 @@ exprType expression = case expression of
 
 patternType :: TPattern -> Type
 patternType pat = case pat of
+  TPLocated _ inner -> patternType inner
   TPVariable ty _ -> ty
   TPWildcard ty -> ty
   TPConstant constant -> constantType constant
@@ -198,3 +204,21 @@ patternType pat = case pat of
   TPRecord ty _ _ -> namedType ty
   TPLazy ty _ -> ty
   TPException ty _ -> ty
+
+-- The outermost span describes the source construct represented by this node.
+exprSpan :: TExpr c -> Maybe SourceSpan
+exprSpan (TELocated location _) = Just location
+exprSpan _ = Nothing
+
+patternSpan :: TPattern -> Maybe SourceSpan
+patternSpan (TPLocated location _) = Just location
+patternSpan _ = Nothing
+
+-- Strip location wrappers at the root only, for syntax-directed consumers.
+unlocatedExpr :: TExpr c -> TExpr c
+unlocatedExpr (TELocated _ inner) = unlocatedExpr inner
+unlocatedExpr expression = expression
+
+unlocatedPattern :: TPattern -> TPattern
+unlocatedPattern (TPLocated _ inner) = unlocatedPattern inner
+unlocatedPattern pat = pat

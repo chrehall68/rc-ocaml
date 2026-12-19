@@ -330,7 +330,7 @@ reference symtab tp path = case SymTab.resolveBuiltin symtab path of
 lowerExpr :: Ast.Expr -> LowerAndInferM (TExpr Type)
 lowerExpr expr =
   case expr of
-    Ast.ExprLocated _ inner -> lowerExpr inner
+    Ast.ExprLocated location inner -> TELocated location <$> lowerExpr inner
     Ast.ExprConstant rawConstant -> do
       (constant, t) <- lowerConstant rawConstant
       return $ TEConstant t constant
@@ -565,7 +565,7 @@ lowerExpr expr =
 -- conservative: when unsure, say no (e.g. arrays and records could be mutable)
 isNonExpansive :: TExpr t -> Bool
 isNonExpansive expr =
-  case expr of
+  case unlocatedExpr expr of
     TEConstant _ _ -> True
     TEVar _ _ -> True
     TEBuiltinVar _ _ -> True
@@ -631,7 +631,7 @@ lowerConstrainedPattern constraint pat =
 lowerAndInsertPattern :: Ast.Pattern -> LowerAndInferM (TPattern Type)
 lowerAndInsertPattern pat =
   case pat of
-    Ast.PatternLocated _ inner -> lowerAndInsertPattern inner
+    Ast.PatternLocated location inner -> TPLocated location <$> lowerAndInsertPattern inner
     Ast.PatternVariable name -> do
       tVar <- liftTypes newTypeVar
       let tp = TVar tVar

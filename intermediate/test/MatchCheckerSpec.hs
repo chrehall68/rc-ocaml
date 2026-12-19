@@ -19,7 +19,8 @@ check src = do
 uselessIn :: String -> [Int]
 uselessIn src = case alexScanTokens src >>= parse >>= lowerAndInfer of
   Right (TProgram defs) -> case last defs of
-    TDefinitionExpr (TEMatch scrutinee cases_) -> uselessCases (exprType scrutinee) (toList cases_)
+    TDefinitionExpr expression | TEMatch scrutinee cases_ <- unlocatedExpr expression ->
+      uselessCases (exprType scrutinee) (toList cases_)
     _ -> error "the source must end with a match"
   Left err -> error err
 

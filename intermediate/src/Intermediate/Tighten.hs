@@ -23,6 +23,7 @@ definition def = case def of
 
 expr :: Loose.TExpr Type -> Tighten (TExpr ())
 expr expression = case expression of
+  Loose.TELocated location inner -> TELocated location <$> expr inner
   Loose.TEConstant ty c -> TEConstant <$> constant ty c
   Loose.TEVar ty path -> pure (TEVar ty path)
   Loose.TEVariant ty info argument -> TEVariant <$> named ty <*> pure info <*> expr argument
@@ -32,11 +33,13 @@ expr expression = case expression of
     TERecord <$> named ty <*> pure info <*> mapM expr source <*> mapM (mapM expr) fields
   Loose.TEBuiltinVar ty op -> builtinAsFunction ty op
   -- builtins applied to all of their arguments don't need to be functions
-  Loose.TEApply _ (Loose.TEApply _ (Loose.TEBuiltinVar _ (BinaryBuiltin op)) left) right ->
-    fmap TEBuiltin (Binary op <$> expr left <*> expr right)
-  Loose.TEApply _ (Loose.TEBuiltinVar _ (UnaryBuiltin op)) argument ->
-    TEBuiltin . Unary op <$> expr argument
-  Loose.TEApply ty function argument -> TEApply ty <$> expr function <*> expr argument
+  Loose.TEApply ty function argument
+    | Loose.TEApply _ callee left <- Loose.unlocatedExpr function,
+      Loose.TEBuiltinVar _ (BinaryBuiltin op) <- Loose.unlocatedExpr callee ->
+        TEBuiltin <$> (Binary op <$> expr left <*> expr argument)
+    | Loose.TEBuiltinVar _ (UnaryBuiltin op) <- Loose.unlocatedExpr function ->
+        TEBuiltin . Unary op <$> expr argument
+    | otherwise -> TEApply ty <$> expr function <*> expr argument
   Loose.TEFieldAccess ty info record field -> TEFieldAccess ty info <$> expr record <*> pure field
   Loose.TEFieldAssignment _ info record field value ->
     TEFieldAssignment info <$> expr record <*> pure field <*> expr value
@@ -106,6 +109,7 @@ someCases cases = case nonEmpty cases of
 
 pattern' :: Loose.TPattern Type -> Tighten TPattern
 pattern' pat = case pat of
+  Loose.TPLocated location inner -> TPLocated location <$> pattern' inner
   Loose.TPVariable ty name -> pure (TPVariable ty name)
   Loose.TPWildcard ty -> pure (TPWildcard ty)
   Loose.TPConstant ty c -> TPConstant <$> constant ty c

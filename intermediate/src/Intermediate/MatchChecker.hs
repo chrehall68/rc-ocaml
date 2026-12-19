@@ -118,6 +118,7 @@ checkBinding (TLetBinding pat expr) =
 
 checkExpr :: TExpr () -> Check
 checkExpr expr = case expr of
+  TELocated _ inner -> checkExpr inner
   TEConstant _ -> return ()
   TEVar _ _ -> return ()
   TEBuiltin builtin -> collectErrors $ map checkExpr $ toList builtin
@@ -171,6 +172,7 @@ findUncoveredConstant patterns constantSpan isMatchedBy =
 -- TODO: expand or-patterns here once they exist in the typed ast
 flattenPat :: TPattern -> TPattern
 flattenPat pat = case pat of
+  TPLocated _ inner -> flattenPat inner
   TPAlias inner _ -> flattenPat inner
   _ -> pat
 
