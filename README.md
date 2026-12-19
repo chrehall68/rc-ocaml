@@ -73,7 +73,11 @@ We also include our own implementations for the following
 
 ## Building and Running
 
-You'll need `haskell`, `cabal`, and a `jdk` (java) installed
+You'll need `haskell`, `cabal`, and a `jdk` (java) installed.  
+First, run the following to set up your environment
+```sh
+cabal build
+```
 
 To run a specific program, we first compile the program, and then run it.  
 To compile a program, run
