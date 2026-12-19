@@ -32,11 +32,14 @@ However, we do not support:
 ### Functions
 
 In order to support closures, we decided that we can represent every "function"
-in our source language as a sequence of unary closures
+in our source language as a sequence of unary closures. A closure captures its
+environment, which are listed as fields of the class.
 
 ```
 .class public (program name)$(function id)
 .super AbstractClosure$
+
+.field (any captured fields from the environment)
 
 .method public <init>()V
   .limit stack 1
