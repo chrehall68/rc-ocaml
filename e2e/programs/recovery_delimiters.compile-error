@@ -1,2 +1,2 @@
-Parse error on TokenSemiSemi
+Parse error on TokenSemiSemi at line 2, column 16 to line 2, column 18
 Cannot unify types TBool and TInt

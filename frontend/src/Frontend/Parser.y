@@ -748,7 +748,16 @@ parsePattern :: [Token] -> Either String Pattern
 parsePattern = either (Left . renderParseError) Right . parsePatternRaw
 
 renderParseError :: [Token] -> String
-renderParseError ts = "Parse error on " ++ show (map token_type ts)
+renderParseError [] = "Parse error at end of input"
+renderParseError (tok : _) = renderTokenError tok
+
+renderTokenError :: Token -> String
+renderTokenError tok =
+  let (startLine, startCol) = start_position tok
+      (endLine, endCol) = end_position tok
+  in "Parse error on " ++ show (token_type tok) ++
+     " at line " ++ show startLine ++ ", column " ++ show startCol ++
+     " to line " ++ show endLine ++ ", column " ++ show endCol
 
 -- Preserve complete items before an error, then resume at a possible module
 -- item boundary. Delimiters prevent synchronization inside nested constructs.
@@ -776,7 +785,7 @@ parseRecovering tokens =
             diagnostic = case remaining of
               Token { token_type = TokenInvalid } : _ -> []
               [] -> ["Parse error at end of input"]
-              tok : _ -> ["Parse error on " ++ show (token_type tok)]
+              tok : _ -> [renderTokenError tok]
             (moreErrors, moreItems) = case next of
               n : _ -> recover (drop n ts)
               [] -> ([], [])

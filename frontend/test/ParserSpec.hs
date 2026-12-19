@@ -3,7 +3,7 @@ module ParserSpec (spec) where
 import Data.List.NonEmpty (fromList)
 import Frontend.Ast
 import Frontend.Lexer (alexScanTokens, alexScanTokensRecovering)
-import Frontend.Parser (parse, parseRecovering)
+import Frontend.Parser (parse, parsePattern, parseRecovering)
 import Frontend.Tokens
 import Test.Hspec
 
@@ -56,7 +56,8 @@ spec = do
     it "retains valid definitions around multiple syntax errors" $ do
       let (_, tokens) = alexScanTokensRecovering "let a = 1\nlet b = )\nlet c = 2\nlet d = )\nlet e = 3"
           (errors, program) = parseRecovering tokens
-      length errors `shouldBe` 2
+      errors `shouldBe` ["Parse error on TokenRParen at line 2, column 9 to line 2, column 10",
+                         "Parse error on TokenRParen at line 4, column 9 to line 4, column 10"]
       Right program `shouldBe` parseSource "let a = 1\nlet c = 2\nlet e = 3"
     it "discards an item containing an invalid token without a duplicate parse error" $ do
       let (lexErrors, tokens) = alexScanTokensRecovering "let a = 1\nlet b = \\ 2\nlet c = 3"
@@ -87,8 +88,10 @@ spec = do
   describe "programs" $ do
     it "parses an empty program" $
       parseSource "" `shouldBe` Right (Program UnitInterface (UnitImplementation Nothing))
-    it "rejects stray tokens" $
-      parseSource ")" `shouldSatisfy` isLeft
+    it "reports positions for stray tokens" $
+      parseSource "\n  )" `shouldBe` Left "Parse error on TokenRParen at line 2, column 3 to line 2, column 4"
+    it "reports positions in pattern errors" $
+      (alexScanTokens ")" >>= parsePattern) `shouldBe` Left "Parse error on TokenRParen at line 1, column 1 to line 1, column 2"
     it "rejects two expressions without a ;; between them" $
       exprsOf "C 1 2" `shouldSatisfy` isLeft
 
