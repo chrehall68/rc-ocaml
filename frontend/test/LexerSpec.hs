@@ -1,16 +1,21 @@
 module LexerSpec (spec) where
 
 import Control.Monad (forM_)
-import Frontend.Lexer (alexScanTokens)
+import qualified Frontend.Lexer as Lexer
 import Frontend.Tokens
 import Test.Hspec
 
-int :: Integer -> IntRepresentation -> Token
+alexScanTokens :: String -> Either String [TokenType]
+alexScanTokens = fmap (map token_type) . Lexer.alexScanTokens
+
+int :: Integer -> IntRepresentation -> TokenType
 int v r = TokenInt (IntLiteral {value = v, representation = r})
 
 spec :: Spec
 spec = do
   describe "alexScanTokens" $ do
+    it "wraps token types in tokens" $
+      Lexer.alexScanTokens "let x" `shouldBe` Right [Token TokenLet, Token (TokenLowercaseIdentifier "x")]
     it "lexes the empty string" $ alexScanTokens "" `shouldBe` Right []
     it "skips whitespace" $ alexScanTokens " \n\t " `shouldBe` Right []
 

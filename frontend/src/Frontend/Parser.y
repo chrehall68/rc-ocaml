@@ -50,127 +50,127 @@ import qualified Data.List.NonEmpty  as NonEmpty
 
 %token
       -- literals and identifiers
-      INT         { TokenInt $$ }
-      DOUBLE      { TokenDouble $$ }
-      CHAR        { TokenChar $$ }
-      STRING      { TokenString $$ }
-      LABEL       { TokenLabel $$ }
-      OPTLABEL    { TokenOptionalLabel $$ }
-      UIDENT      { TokenCapitalizedIdentifier $$ }
-      LIDENT      { TokenLowercaseIdentifier $$ }
-      INFIXOP0    { TokenInfix0 $$ }
-      INFIXOP1    { TokenInfix1 $$ }
-      INFIXOP2    { TokenInfix2 $$ }
-      INFIXOP3    { TokenInfix3 $$ }
-      INFIXOP4    { TokenInfix4 $$ }
-      HASHOP      { TokenHashOp $$ }
-      PREFIX      { TokenPrefix $$ }
+      INT         { Token (TokenInt $$) }
+      DOUBLE      { Token (TokenDouble $$) }
+      CHAR        { Token (TokenChar $$) }
+      STRING      { Token (TokenString $$) }
+      LABEL       { Token (TokenLabel $$) }
+      OPTLABEL    { Token (TokenOptionalLabel $$) }
+      UIDENT      { Token (TokenCapitalizedIdentifier $$) }
+      LIDENT      { Token (TokenLowercaseIdentifier $$) }
+      INFIXOP0    { Token (TokenInfix0 $$) }
+      INFIXOP1    { Token (TokenInfix1 $$) }
+      INFIXOP2    { Token (TokenInfix2 $$) }
+      INFIXOP3    { Token (TokenInfix3 $$) }
+      INFIXOP4    { Token (TokenInfix4 $$) }
+      HASHOP      { Token (TokenHashOp $$) }
+      PREFIX      { Token (TokenPrefix $$) }
 
       -- keywords
-      AND         { TokenAnd }
-      AS          { TokenAs }
-      ASR         { TokenAsr }
-      ASSERT      { TokenAssert }
-      BEGIN       { TokenBegin }
-      CLASS       { TokenClass }
-      CONSTRAINT  { TokenConstraint }
-      DO          { TokenDo }
-      DONE        { TokenDone }
-      DOWNTO      { TokenDownto }
-      ELSE        { TokenElse }
-      END         { TokenEnd }
-      EXCEPTION   { TokenException }
-      EXTERNAL    { TokenExternal }
-      FALSE       { TokenFalse }
-      FOR         { TokenFor }
-      FUN         { TokenFun }
-      FUNCTION    { TokenFunction }
-      FUNCTOR     { TokenFunctor }
-      IF          { TokenIf }
-      IN          { TokenIn }
-      INCLUDE     { TokenInclude }
-      INHERIT     { TokenInherit }
-      INITIALIZER { TokenInitializer }
-      LAND        { TokenLand }
-      LAZY        { TokenLazy }
-      LET         { TokenLet }
-      LOR         { TokenLor }
-      LSL         { TokenLsl }
-      LSR         { TokenLsr }
-      LXOR        { TokenLxor }
-      MATCH       { TokenMatch }
-      METHOD      { TokenMethod }
-      MOD         { TokenMod }
-      MODULE      { TokenModule }
-      MUTABLE     { TokenMutable }
-      NEW         { TokenNew }
-      NONREC      { TokenNonrec }
-      OBJECT      { TokenObject }
-      OF          { TokenOf }
-      OPEN        { TokenOpen }
-      OR          { TokenOr }
-      PRIVATE     { TokenPrivate }
-      REC         { TokenRec }
-      SIG         { TokenSig }
-      STRUCT      { TokenStruct }
-      THEN        { TokenThen }
-      TO          { TokenTo }
-      TRUE        { TokenTrue }
-      TRY         { TokenTry }
-      TYPE        { TokenType }
-      VAL         { TokenVal }
-      VIRTUAL     { TokenVirtual }
-      WHEN        { TokenWhen }
-      WHILE       { TokenWhile }
-      WITH        { TokenWith }
+      AND         { Token (TokenAnd) }
+      AS          { Token (TokenAs) }
+      ASR         { Token (TokenAsr) }
+      ASSERT      { Token (TokenAssert) }
+      BEGIN       { Token (TokenBegin) }
+      CLASS       { Token (TokenClass) }
+      CONSTRAINT  { Token (TokenConstraint) }
+      DO          { Token (TokenDo) }
+      DONE        { Token (TokenDone) }
+      DOWNTO      { Token (TokenDownto) }
+      ELSE        { Token (TokenElse) }
+      END         { Token (TokenEnd) }
+      EXCEPTION   { Token (TokenException) }
+      EXTERNAL    { Token (TokenExternal) }
+      FALSE       { Token (TokenFalse) }
+      FOR         { Token (TokenFor) }
+      FUN         { Token (TokenFun) }
+      FUNCTION    { Token (TokenFunction) }
+      FUNCTOR     { Token (TokenFunctor) }
+      IF          { Token (TokenIf) }
+      IN          { Token (TokenIn) }
+      INCLUDE     { Token (TokenInclude) }
+      INHERIT     { Token (TokenInherit) }
+      INITIALIZER { Token (TokenInitializer) }
+      LAND        { Token (TokenLand) }
+      LAZY        { Token (TokenLazy) }
+      LET         { Token (TokenLet) }
+      LOR         { Token (TokenLor) }
+      LSL         { Token (TokenLsl) }
+      LSR         { Token (TokenLsr) }
+      LXOR        { Token (TokenLxor) }
+      MATCH       { Token (TokenMatch) }
+      METHOD      { Token (TokenMethod) }
+      MOD         { Token (TokenMod) }
+      MODULE      { Token (TokenModule) }
+      MUTABLE     { Token (TokenMutable) }
+      NEW         { Token (TokenNew) }
+      NONREC      { Token (TokenNonrec) }
+      OBJECT      { Token (TokenObject) }
+      OF          { Token (TokenOf) }
+      OPEN        { Token (TokenOpen) }
+      OR          { Token (TokenOr) }
+      PRIVATE     { Token (TokenPrivate) }
+      REC         { Token (TokenRec) }
+      SIG         { Token (TokenSig) }
+      STRUCT      { Token (TokenStruct) }
+      THEN        { Token (TokenThen) }
+      TO          { Token (TokenTo) }
+      TRUE        { Token (TokenTrue) }
+      TRY         { Token (TokenTry) }
+      TYPE        { Token (TokenType) }
+      VAL         { Token (TokenVal) }
+      VIRTUAL     { Token (TokenVirtual) }
+      WHEN        { Token (TokenWhen) }
+      WHILE       { Token (TokenWhile) }
+      WITH        { Token (TokenWith) }
 
       -- keyword symbols
-      '!='        { TokenPhysicalNE }
-      '#'         { TokenHash }
-      '&'         { TokenAmpersand }
-      '&&'        { TokenAmpersandAmpersand }
-      QUOTE       { TokenQuote } -- single quote
-      '('         { TokenLParen }
-      ')'         { TokenRParen }
-      '*'         { TokenStar }
-      '+'         { TokenPlus }
-      '+.'        { TokenPlusDot }
-      ','         { TokenComma }
-      '-'         { TokenMinus }
-      '-.'        { TokenMinusDot }
-      '->'        { TokenArrow }
-      '.'         { TokenDot }
-      '..'        { TokenDotDot }
-      '.~'        { TokenDotTilde }
-      ':'         { TokenColon }
-      '::'        { TokenColonColon }
-      ':='        { TokenColonEq }
-      ':>'        { TokenColonGt }
-      ';'         { TokenSemi }
-      ';;'        { TokenSemiSemi }
-      '<'         { TokenLt }
-      '<-'        { TokenLeftArrow }
-      '='         { TokenEq }
-      '>'         { TokenGt }
-      '>]'        { TokenGtRBracket }
-      '>}'        { TokenGtRBrace }
-      '?'         { TokenQuestion }
-      '['         { TokenLBracket }
-      '[<'        { TokenLBracketLt }
-      '[>'        { TokenLBracketGt }
-      '[|'        { TokenLBracketPipe }
-      ']'         { TokenRBracket }
-      '_'         { TokenUnderscore }
-      BACKTICK    { TokenBacktick }
-      '{'         { TokenLBrace }
-      '{<'        { TokenLBraceLt }
-      '|'         { TokenPipe }
-      '|]'        { TokenPipeRBracket }
-      '||'        { TokenPipePipe }
-      '}'         { TokenRBrace }
-      '~'         { TokenTilde }
+      '!='        { Token (TokenPhysicalNE) }
+      '#'         { Token (TokenHash) }
+      '&'         { Token (TokenAmpersand) }
+      '&&'        { Token (TokenAmpersandAmpersand) }
+      QUOTE       { Token (TokenQuote) } -- single quote
+      '('         { Token (TokenLParen) }
+      ')'         { Token (TokenRParen) }
+      '*'         { Token (TokenStar) }
+      '+'         { Token (TokenPlus) }
+      '+.'        { Token (TokenPlusDot) }
+      ','         { Token (TokenComma) }
+      '-'         { Token (TokenMinus) }
+      '-.'        { Token (TokenMinusDot) }
+      '->'        { Token (TokenArrow) }
+      '.'         { Token (TokenDot) }
+      '..'        { Token (TokenDotDot) }
+      '.~'        { Token (TokenDotTilde) }
+      ':'         { Token (TokenColon) }
+      '::'        { Token (TokenColonColon) }
+      ':='        { Token (TokenColonEq) }
+      ':>'        { Token (TokenColonGt) }
+      ';'         { Token (TokenSemi) }
+      ';;'        { Token (TokenSemiSemi) }
+      '<'         { Token (TokenLt) }
+      '<-'        { Token (TokenLeftArrow) }
+      '='         { Token (TokenEq) }
+      '>'         { Token (TokenGt) }
+      '>]'        { Token (TokenGtRBracket) }
+      '>}'        { Token (TokenGtRBrace) }
+      '?'         { Token (TokenQuestion) }
+      '['         { Token (TokenLBracket) }
+      '[<'        { Token (TokenLBracketLt) }
+      '[>'        { Token (TokenLBracketGt) }
+      '[|'        { Token (TokenLBracketPipe) }
+      ']'         { Token (TokenRBracket) }
+      '_'         { Token (TokenUnderscore) }
+      BACKTICK    { Token (TokenBacktick) }
+      '{'         { Token (TokenLBrace) }
+      '{<'        { Token (TokenLBraceLt) }
+      '|'         { Token (TokenPipe) }
+      '|]'        { Token (TokenPipeRBracket) }
+      '||'        { Token (TokenPipePipe) }
+      '}'         { Token (TokenRBrace) }
+      '~'         { Token (TokenTilde) }
 
-      EOF         { TokenEOF }
+      EOF         { Token (TokenEOF) }
 
 %%
 
@@ -748,7 +748,7 @@ parsePattern :: [Token] -> Either String Pattern
 parsePattern = either (Left . renderParseError) Right . parsePatternRaw
 
 renderParseError :: [Token] -> String
-renderParseError ts = "Parse error on " ++ show ts
+renderParseError ts = "Parse error on " ++ show (map token_type ts)
 
 -- Preserve complete items before an error, then resume at a possible module
 -- item boundary. Delimiters prevent synchronization inside nested constructs.
@@ -774,9 +774,9 @@ parseRecovering tokens =
               [] -> (0, [])
             next = [n | n <- boundaries, n > start, n >= errorIndex]
             diagnostic = case remaining of
-              TokenInvalid : _ -> []
+              Token TokenInvalid : _ -> []
               [] -> ["Parse error at end of input"]
-              tok : _ -> ["Parse error on " ++ show tok]
+              tok : _ -> ["Parse error on " ++ show (token_type tok)]
             (moreErrors, moreItems) = case next of
               n : _ -> recover (drop n ts)
               [] -> ([], [])
@@ -788,7 +788,7 @@ itemBoundaries :: [Token] -> [Int]
 itemBoundaries = go 0 0 Nothing
   where
     go _ _ _ [] = []
-    go index depth previous (tok : rest) =
+    go index depth previous (Token tok : rest) =
       let startsExpression = previous `elem` map Just
             [TokenEq, TokenArrow, TokenIn, TokenThen, TokenElse, TokenDo,
              TokenSemi, TokenComma, TokenPipe, TokenLeftArrow]

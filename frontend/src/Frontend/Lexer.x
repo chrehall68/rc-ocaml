@@ -228,8 +228,8 @@ data InternalDriverResult =
   | EndOfInputDriverResult (Maybe String) -- maybe an error
   deriving (Show, Eq)
 
-returnDriverResult :: Token -> Alex InternalDriverResult
-returnDriverResult = return . NormalDriverResult . Right
+returnDriverResult :: TokenType -> Alex InternalDriverResult
+returnDriverResult = return . NormalDriverResult . Right . Token
 
 failDriverResult :: String -> Alex InternalDriverResult
 failDriverResult = return . NormalDriverResult . Left
@@ -335,7 +335,7 @@ closeNestedComment _ _ = do
     alexSetStartCode 0
   scanToken
 
-regularToken :: (String -> Token) -> AlexAction InternalDriverResult
+regularToken :: (String -> TokenType) -> AlexAction InternalDriverResult
 regularToken f = \(_, _, _, s) len -> returnDriverResult $ f (take len s)
 
 
@@ -391,11 +391,11 @@ alexScanTokensRecovering source =
           NormalDriverResult v -> do
             (errors, tokens) <- loop
             case v of
-              Left err -> return (err : errors, TokenInvalid : tokens)
+              Left err -> return (err : errors, Token TokenInvalid : tokens)
               Right t  -> return (errors, t : tokens)
           EndOfInputDriverResult v -> 
             case v of
-              Just err -> return ([err], [TokenInvalid])
+              Just err -> return ([err], [Token TokenInvalid])
               Nothing  -> return ([], [])
   in case runAlex source loop of
     Left _ -> error "unreachable"
