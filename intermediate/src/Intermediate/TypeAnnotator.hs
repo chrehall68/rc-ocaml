@@ -1,7 +1,8 @@
 module Intermediate.TypeAnnotator (lowerAndInfer, lowerAndInferRecovering) where
 
+import Control.Applicative ((<|>))
 import Control.Monad (forM, forM_, when)
-import Control.Monad.Except (ExceptT, catchError, liftEither, runExceptT, throwError)
+import Control.Monad.Except (ExceptT, catchError, runExceptT, throwError)
 import Control.Monad.State (State, evalState, get, gets, modify, put, runState, state)
 import Data.Either (isRight, partitionEithers)
 import Data.Foldable (foldrM)
@@ -25,7 +26,33 @@ type OrError x = Either String x
 data InferState = InferState {symbolTable :: SymTab.SymbolTable, typeState :: TypeVarState, namedTypeVars :: Data.Map.Map String TypeVar}
 
 -- like the previous State OrError, but without as much lifting required
-type LowerAndInferM = ExceptT String (State InferState)
+type LowerAndInferM = ExceptT InferError (State InferState)
+
+data InferError = InferError String (Maybe Ast.SourceSpan)
+
+throwInferError :: String -> LowerAndInferM a
+throwInferError message = throwError (InferError message Nothing)
+
+liftInferEither :: Either String a -> LowerAndInferM a
+liftInferEither = either throwInferError pure
+
+-- Prefer the innermost source node that can account for the error.
+atSource :: Maybe Ast.SourceSpan -> LowerAndInferM a -> LowerAndInferM a
+atSource Nothing action = action
+atSource location action = action `catchError` \(InferError message inner) ->
+  throwError (InferError message (inner <|> location))
+
+exprLocation :: TExpr t -> Maybe Ast.SourceSpan
+exprLocation (TELocated location _) = Just location
+exprLocation _ = Nothing
+
+patternLocation :: TPattern t -> Maybe Ast.SourceSpan
+patternLocation (TPLocated location _) = Just location
+patternLocation _ = Nothing
+
+renderInferError :: InferError -> String
+renderInferError (InferError message location) =
+  message ++ maybe "" ((" at " ++) . Ast.renderSourceSpan) location
 
 -- run a TypeVarM action against the type var state stored in InferState
 liftTypes :: TypeVarM a -> LowerAndInferM a
@@ -56,7 +83,7 @@ lowerAndInferRecovering (Ast.Program _interface (Ast.UnitImplementation (impleme
         pure result
       (results, finalState) = runState (mapM runItem items) inferState
       (lefts, rights) = partitionEithers results
-   in (lefts, tighten $ evalState (traverse resolveType (TProgram rights)) (typeState finalState))
+   in (map renderInferError lefts, tighten $ evalState (traverse resolveType (TProgram rights)) (typeState finalState))
 
 lowerDefinitionOrExpr :: Ast.DefinitionOrExpr -> LowerAndInferM (TDefinition Type)
 lowerDefinitionOrExpr defOrExpr = do
@@ -91,12 +118,12 @@ constantConstructor :: Ast.Path -> LowerAndInferM (TConstant, Type)
 constantConstructor path = do
   -- need to know where this variant name comes from
   symtab <- gets symbolTable
-  info <- liftEither $ SymTab.resolveConstructor symtab path
+  info <- liftInferEither $ SymTab.resolveConstructor symtab path
   (args, result) <- instantiateConstructor info
   -- double check that it is a 0-arg constructor
   case args of
     [] -> return (TConstVariant info, result)
-    expected -> throwError $ "constructor " ++ show path ++ " expects " ++ show expected ++ " as an argument, but was called without any arguments"
+    expected -> throwInferError $ "constructor " ++ show path ++ " expects " ++ show expected ++ " as an argument, but was called without any arguments"
 
 typeConstant :: TConstant -> LowerAndInferM Type
 typeConstant constant =
@@ -112,7 +139,7 @@ typeConstant constant =
       tvar <- liftTypes newTypeVar
       return $ TCon (builtinTypeName "array") [TVar tvar]
     -- TODO: implement these
-    TConstPolymorphicVariant _ -> throwError "polymorphic variants not implemented yet"
+    TConstPolymorphicVariant _ -> throwInferError "polymorphic variants not implemented yet"
     -- resolved by constantConstructor, which also knows the type
     TConstVariant _ -> error "impossible"
 
@@ -137,7 +164,7 @@ unifyOrRollback a b = do
     Left err -> do
       -- rollback our state
       modify (\s -> s {typeState = originalState})
-      throwError err
+      throwInferError err
 
 -- create a new symbol table and discard it on failure
 -- on success, discard it only if `restoreOnSuccess` is true
@@ -235,7 +262,7 @@ applyCurriedFunction written curriedFunc args@(unlabeled, labeled, optional) = d
       -- successfully used all parameters
       | noArgsLeft -> return curriedFunc
       -- have remaining parameters but don't have a function type
-      | otherwise -> throwError $ "Could not apply all arguments to lhs. Remaining arguments: " ++ show unlabeled ++ " and labeled " ++ show labeled ++ " and optional " ++ show optional ++ " to lhs"
+      | otherwise -> throwInferError $ "Could not apply all arguments to lhs. Remaining arguments: " ++ show unlabeled ++ " and labeled " ++ show labeled ++ " and optional " ++ show optional ++ " to lhs"
   where
     -- the labels of the arguments that haven't been used yet, in written order
     remainingLabels = unused (length (filter (== NoLabel) written) - length unlabeled) written
@@ -266,10 +293,10 @@ consPath = Ast.Path Nothing "::"
 applyConstructor :: Ast.Path -> TExpr Type -> LowerAndInferM (TExpr Type)
 applyConstructor constr typedArg = do
   symtab <- gets symbolTable
-  constrInfo <- liftEither $ SymTab.resolveConstructor symtab constr
+  constrInfo <- liftInferEither $ SymTab.resolveConstructor symtab constr
   (constrArgs, constrResult) <- instantiateConstructor constrInfo
   case constrArgs of
-    [] -> throwError $ "constructor " ++ show constr ++ " expects no arguments, but was invoked on arguments"
+    [] -> throwInferError $ "constructor " ++ show constr ++ " expects no arguments, but was invoked on arguments"
     arg : [] -> unifyOrRollback arg (exprAnnotation typedArg)
     args -> unifyOrRollback (TTuple args) (exprAnnotation typedArg)
   return $ TEVariant constrResult constrInfo typedArg
@@ -278,10 +305,10 @@ applyConstructor constr typedArg = do
 applyConstructorPattern :: Ast.Path -> TPattern Type -> LowerAndInferM (TPattern Type)
 applyConstructorPattern constr typedInner = do
   symtab <- gets symbolTable
-  constrInfo <- liftEither $ SymTab.resolveConstructor symtab constr
+  constrInfo <- liftInferEither $ SymTab.resolveConstructor symtab constr
   (constrArgs, constrResult) <- instantiateConstructor constrInfo
   case constrArgs of
-    [] -> throwError $ "constructor " ++ show constr ++ " expects no arguments, but was invoked on arguments"
+    [] -> throwInferError $ "constructor " ++ show constr ++ " expects no arguments, but was invoked on arguments"
     arg : [] -> unifyOrRollback arg (patternAnnotation typedInner)
     args -> unifyOrRollback (TTuple args) (patternAnnotation typedInner)
   return $ TPVariant constrResult constrInfo typedInner
@@ -291,7 +318,7 @@ applyConstructorPattern constr typedInner = do
 instantiateField :: Ast.Path -> LowerAndInferM (SymTab.FieldInfo, Type, Type)
 instantiateField path = do
   symtab <- gets symbolTable
-  info <- liftEither $ SymTab.resolveField symtab path
+  info <- liftInferEither $ SymTab.resolveField symtab path
   -- the record type and field type must be instantiated together, so that for
   -- `type 'a box = {contents : 'a}` the 'a in both is the same fresh variable
   let params = Data.Set.fromList (SymTab.fieldParams info)
@@ -308,7 +335,7 @@ instantiateField path = do
 instantiateFields :: [Ast.Path] -> LowerAndInferM (Type, SymTab.FieldInfo, [Type])
 instantiateFields [] = error "impossible"
 instantiateFields paths@(firstPath : _) = do
-  when (hasDuplicates paths) $ throwError "a field was given more than once"
+  when (hasDuplicates paths) $ throwInferError "a field was given more than once"
   instantiated <- mapM instantiateField paths
   case instantiated of
     [] -> error "impossible"
@@ -318,7 +345,7 @@ instantiateFields paths@(firstPath : _) = do
       -- (this is also what rejects `{a = 1; b = 2}` when a and b are from different records)
       forM_ (zip paths instantiated) $ \(path, (_, otherRecord, _)) ->
         unifyOrRollback recordType otherRecord
-          `catchError` \_ -> throwError $ "field " ++ show path ++ " does not belong to the same record type as " ++ show firstPath
+          `catchError` \_ -> throwInferError $ "field " ++ show path ++ " does not belong to the same record type as " ++ show firstPath
       return (recordType, firstInfo, [fieldTp | (_, _, fieldTp) <- instantiated])
 
 -- a use of a name, remembering whether it refers to a builtin
@@ -330,20 +357,21 @@ reference symtab tp path = case SymTab.resolveBuiltin symtab path of
 lowerExpr :: Ast.Expr -> LowerAndInferM (TExpr Type)
 lowerExpr expr =
   case expr of
+    Ast.ExprLocated location inner -> atSource (Just location) (TELocated location <$> lowerExpr inner)
     Ast.ExprConstant rawConstant -> do
       (constant, t) <- lowerConstant rawConstant
       return $ TEConstant t constant
     Ast.ExprPath p -> do
       -- look up where this value comes from
       symtab <- gets symbolTable
-      scheme <- liftEither $ SymTab.resolveValue symtab p
+      scheme <- liftInferEither $ SymTab.resolveValue symtab p
       -- polymorphic values get fresh type variables at each use
       tp <- liftTypes $ instantiate scheme
       return $ reference symtab tp p
     Ast.ExprNonconstantVariant {Ast.constr = constr, Ast.expr = expr} -> do
       typedExpr <- lowerExpr expr
       applyConstructor constr typedExpr
-    Ast.ExprNonconstantPolymorphicVariant _ _ -> do throwError "Polymorphic variants not supported yet"
+    Ast.ExprNonconstantPolymorphicVariant _ _ -> do throwInferError "Polymorphic variants not supported yet"
     Ast.ExprAnnotated expr typeExpr -> do
       typedExpr <- lowerExpr expr
       desiredType <- lowerTypeExpr typeExpr
@@ -379,7 +407,7 @@ lowerExpr expr =
       -- a record literal has to give every field; `with` fills in the rest from the source
       let missing = [name | name <- allFields, Ast.Path Nothing name `notElem` paths]
       when (null source && not (null missing)) $
-        throwError $
+        throwInferError $
           "this record is missing the field(s): " ++ unwords missing
       typedFields <- forM (zip fields fieldTypes) $ \(Ast.RecordField path annotation valueExpr, fieldTp) -> do
         typedValue <- lowerExpr valueExpr
@@ -408,7 +436,7 @@ lowerExpr expr =
           optional = Data.Map.fromList optionalList
       -- ocaml allows this for some reason, but we don't since it makes our life easier
       when (Data.Map.size labeled /= length labeledList || Data.Map.size optional /= length optionalList) $
-        throwError "the same label was given more than once in a function application"
+        throwInferError "the same label was given more than once in a function application"
       let written =
             map
               ( \arg -> case arg of
@@ -420,7 +448,7 @@ lowerExpr expr =
       applyCurriedFunction written typedFunc (unlabeled, labeled, optional)
     Ast.ExprPrefix op prefixExpr -> do
       symtab <- gets symbolTable
-      opScheme <- liftEither $ SymTab.resolveValue symtab (Ast.Path Nothing op)
+      opScheme <- liftInferEither $ SymTab.resolveValue symtab (Ast.Path Nothing op)
       opType <- liftTypes $ instantiate opScheme
       typedExpr <- lowerExpr prefixExpr
       -- similar to infix, but simpler unification
@@ -430,7 +458,7 @@ lowerExpr expr =
       return $ TEApply (TVar outputType) (reference symtab opType (Ast.Path Nothing op)) typedExpr
     Ast.ExprInfix op left right -> do
       symtab <- gets symbolTable
-      opScheme <- liftEither $ SymTab.resolveValue symtab (Ast.Path Nothing op)
+      opScheme <- liftInferEither $ SymTab.resolveValue symtab (Ast.Path Nothing op)
       opType <- liftTypes $ instantiate opScheme
       typedLeft <- lowerExpr left
       typedRight <- lowerExpr right
@@ -450,7 +478,7 @@ lowerExpr expr =
       typedRecord <- lowerExpr recordExpr
       (info, recordType, fieldTp) <- instantiateField field
       when (not (SymTab.fieldIsMutable info)) $
-        throwError $
+        throwInferError $
           "the field " ++ show field ++ " is not mutable"
       unifyOrRollback recordType (exprAnnotation typedRecord)
       typedValue <- lowerExpr valueExpr
@@ -461,7 +489,7 @@ lowerExpr expr =
     Ast.ExprIf {Ast.cond = cond, Ast.thenExpr = thenExpr, Ast.elseExpr = maybeElseExpr} -> do
       -- need cond to resolve to boolean
       typedCond <- lowerExpr cond
-      unifyOrRollback (exprAnnotation typedCond) TBool
+      atSource (exprLocation typedCond) $ unifyOrRollback (exprAnnotation typedCond) TBool
       -- and the then/else need to unify too
       typedThen <- lowerExpr thenExpr
       let elseExpr = case maybeElseExpr of
@@ -476,7 +504,7 @@ lowerExpr expr =
       -- unify to unit. we opt to make it an error
       -- TODO: maybe support compiler warnings
       typedCon <- lowerExpr cond
-      unifyOrRollback (exprAnnotation typedCon) TBool
+      atSource (exprLocation typedCon) $ unifyOrRollback (exprAnnotation typedCon) TBool
       typedExpr <- lowerExpr expr
       unifyOrRollback (exprAnnotation typedExpr) TUnit
       return $ TEWhile TUnit typedCon typedExpr
@@ -514,17 +542,17 @@ lowerExpr expr =
               -- then for every case, we need to unify our expression with
               -- the pattern in question
               typedPat <- lowerAndInsertPattern pat
-              unifyOrRollback (patternAnnotation typedPat) exprType
+              atSource (patternLocation typedPat) $ unifyOrRollback (patternAnnotation typedPat) exprType
               -- and need to make sure the guard works and is a boolean
               typedGuard <- case guard of
                 Just g -> do
                   typedG <- lowerExpr g
-                  unifyOrRollback (exprAnnotation typedG) TBool
+                  atSource (exprLocation typedG) $ unifyOrRollback (exprAnnotation typedG) TBool
                   return $ Just typedG
                 Nothing -> return Nothing
               -- and then need the body to work too and unify with our return type
               typedBody <- lowerExpr body
-              unifyOrRollback (exprAnnotation typedBody) returnedTp
+              atSource (exprLocation typedBody) $ unifyOrRollback (exprAnnotation typedBody) returnedTp
               return $ TCase typedPat typedGuard typedBody
           )
           cases
@@ -558,13 +586,13 @@ lowerExpr expr =
         loweredInExpr <- lowerExpr inExpr
         return (loweredBindings, loweredInExpr)
       return $ TELet (exprAnnotation loweredInExpr) isRec loweredBindings loweredInExpr
-    _ -> throwError "Not implemented"
+    _ -> throwInferError "Not implemented"
 
 -- whether evaluating the expression can't have effects (so it's safe to generalize its type)
 -- conservative: when unsure, say no (e.g. arrays and records could be mutable)
 isNonExpansive :: TExpr t -> Bool
 isNonExpansive expr =
-  case expr of
+  case unlocatedExpr expr of
     TEConstant _ _ -> True
     TEVar _ _ -> True
     TEBuiltinVar _ _ -> True
@@ -630,13 +658,14 @@ lowerConstrainedPattern constraint pat =
 lowerAndInsertPattern :: Ast.Pattern -> LowerAndInferM (TPattern Type)
 lowerAndInsertPattern pat =
   case pat of
+    Ast.PatternLocated location inner -> atSource (Just location) (TPLocated location <$> lowerAndInsertPattern inner)
     Ast.PatternVariable name -> do
       tVar <- liftTypes newTypeVar
       let tp = TVar tVar
       let pathName = (Ast.Path Nothing name)
       symtab <- gets symbolTable
       let exists = isRight $ SymTab.resolveValueInLast symtab pathName
-      when exists $ throwError $ "variable " ++ name ++ " bound multiple times in this pattern"
+      when exists $ throwInferError $ "variable " ++ name ++ " bound multiple times in this pattern"
       modify (\s -> s {symbolTable = (SymTab.insertValue (symbolTable s) pathName tp)})
       return $ TPVariable tp name
     Ast.PatternWildcard -> do
@@ -653,7 +682,7 @@ lowerAndInsertPattern pat =
       let pathName = (Ast.Path Nothing name)
       symtab <- gets symbolTable
       let exists = isRight $ SymTab.resolveValueInLast symtab pathName
-      when exists $ throwError $ "variable " ++ name ++ " bound multiple times in this pattern"
+      when exists $ throwInferError $ "variable " ++ name ++ " bound multiple times in this pattern"
       modify (\s -> s {symbolTable = (SymTab.insertValue (symbolTable s) pathName tp)})
       -- then need name to unify the name with the thing it's aliasing
       unifyOrRollback tp (patternAnnotation typedInner)
@@ -690,14 +719,14 @@ lowerAndInsertPattern pat =
         return (path, typedPat)
       return $ TPRecord recordType firstInfo typedFields
     -- TODO: handle the rest of the patterns
-    _ -> throwError "bad"
+    _ -> throwInferError "bad"
 
 -- TODO: handle these in a better way
 extendedPathToPath :: Ast.ExtendedPath -> LowerAndInferM Ast.Path
 extendedPathToPath (Ast.ExtendedPath modPath lastName) =
   case modPath of
     Nothing -> return $ Ast.Path Nothing lastName
-    _ -> throwError "functors not supported yet"
+    _ -> throwInferError "functors not supported yet"
 
 lowerTypeExpr :: Ast.TypeExpr -> LowerAndInferM Type
 lowerTypeExpr typeExpr =
@@ -727,9 +756,9 @@ lowerTypeApplication :: [Ast.TypeExpr] -> Ast.ExtendedPath -> LowerAndInferM Typ
 lowerTypeApplication argExprs extendedPath = do
   normalizedPath <- extendedPathToPath extendedPath
   symtab <- gets symbolTable
-  SymTab.TypeInfo params body _ <- liftEither $ SymTab.resolveType symtab normalizedPath
+  SymTab.TypeInfo params body _ <- liftInferEither $ SymTab.resolveType symtab normalizedPath
   when (length params /= length argExprs) $
-    throwError $
+    throwInferError $
       "type " ++ show normalizedPath ++ " expects " ++ show (length params) ++ " argument(s), but was given " ++ show (length argExprs)
   args <- mapM lowerTypeExpr argExprs
   liftTypes $ substituteTypes (Data.Map.fromList (zip params args)) body
@@ -752,10 +781,10 @@ lowerTypeDefinitions isNonrec typedefs = do
   when (null typedefs) $ error "impossible"
   -- each parameter is a type variable, which 'a in the body refers to
   prepared <- forM typedefs $ \td -> do
-    when (not (null (Ast.typedefConstraints td))) $ throwError "constraints not supported yet"
+    when (not (null (Ast.typedefConstraints td))) $ throwInferError "constraints not supported yet"
     let paramNames = Ast.typedefParams td
     when (length paramNames /= length (Data.Set.fromList paramNames)) $
-      throwError $
+      throwInferError $
         "type " ++ Ast.typedefName td ++ " has a repeated type parameter"
     paramVars <- mapM (const $ liftTypes newTypeVar) paramNames
     return (td, paramVars)
@@ -785,7 +814,7 @@ lowerTypeDefinitions isNonrec typedefs = do
       (Nothing, Nothing) -> return []
       (Nothing, Just (Ast.TypeVariant constructors)) -> do
         when (hasDuplicates [constrName | Ast.ConstrDecl constrName _ <- constructors]) $
-          throwError $
+          throwInferError $
             "type " ++ Ast.typedefName td ++ " has a constructor defined more than once"
         decls <- forM constructors $ \(Ast.ConstrDecl constrName typeExprs) -> do
           desiredTypes <- mapM lowerTypeExpr typeExprs
@@ -797,7 +826,7 @@ lowerTypeDefinitions isNonrec typedefs = do
       (Nothing, Just (Ast.TypeRecord fieldDecls)) -> do
         let names = map Ast.fieldDeclName fieldDecls
         when (hasDuplicates names) $
-          throwError $
+          throwInferError $
             "type " ++ Ast.typedefName td ++ " has a field defined more than once"
         fieldTypes <- forM fieldDecls $ \(Ast.FieldDecl _ _ typeExpr) -> lowerTypeExpr typeExpr
         forM_ (zip fieldDecls fieldTypes) $ \(Ast.FieldDecl mutable fieldName _, desiredType) -> do
@@ -812,7 +841,7 @@ lowerTypeDefinitions isNonrec typedefs = do
                   }
           modify (\s -> s {symbolTable = SymTab.insertField (symbolTable s) (Ast.Path Nothing fieldName) info})
         return []
-      _ -> throwError "re-exporting types not supported yet"
+      _ -> throwInferError "re-exporting types not supported yet"
     return (Ast.typedefName td, nominalInfo name vars constructorInfos)
   -- for nonrec, the new names only become visible now
   forM_ (aliasInfos ++ nominalInfos) $ \(name, info) -> registerType name info
@@ -833,7 +862,7 @@ withTypeParams td vars action = do
   used <- gets namedTypeVars
   case Data.Map.keys used \\ paramNames of
     [] -> return ()
-    unbound : _ -> throwError $ "unbound type parameter '" ++ unbound ++ " in definition of " ++ Ast.typedefName td
+    unbound : _ -> throwInferError $ "unbound type parameter '" ++ unbound ++ " in definition of " ++ Ast.typedefName td
   modify (\s -> s {namedTypeVars = Data.Map.empty})
   return result
 
@@ -846,7 +875,7 @@ bindMonomorphic name tp = do
   symtab <- gets symbolTable
   let pathName = Ast.Path Nothing name
   when (isRight $ SymTab.resolveValueInLast symtab pathName) $
-    throwError $
+    throwInferError $
       "variable " ++ name ++ " bound multiple times in this binding"
   modify (\s -> s {symbolTable = SymTab.insertValue (symbolTable s) pathName tp})
 
@@ -854,6 +883,7 @@ bindMonomorphic name tp = do
 -- keeping all types inside the TArrows as typevars
 functionShape :: Ast.Expr -> LowerAndInferM Type
 functionShape expr = case expr of
+  Ast.ExprLocated _ inner -> functionShape inner
   Ast.ExprLambda {Ast.parameters = params, Ast.body = body} -> do
     result <- functionShape body
     foldrM (\param rest -> (\argument -> TArrow (parameterLabel param) argument rest) <$> unknown) result params
@@ -889,7 +919,7 @@ lowerAndInsertBindings isRec letBindings = withScopeRestore False $ do
         unifyOrRollback (TVar var) shape
         bindMonomorphic name (TVar var)
         return $ Just var
-      BindPattern _ | isRec -> throwError "only variables are allowed as the left-hand side of let rec"
+      BindPattern _ | isRec -> throwInferError "only variables are allowed as the left-hand side of let rec"
       _ -> return Nothing
   typedExprs <- mapM (\(_, valueExpr, _) -> lowerExpr valueExpr) prepared
   -- now bind everything
@@ -908,13 +938,13 @@ lowerAndInsertBindings isRec letBindings = withScopeRestore False $ do
             bindMonomorphic name (TVar var)
             return $ TVar var
         -- it should also conform to our type annotation
-        forM_ annotation $ \tpExpr -> do
+        forM_ annotation $ \tpExpr -> atSource (exprLocation typedExpr) $ do
           desired <- lowerTypeExpr tpExpr
           unifyOrRollback desired tp
         return (TPVariable tp name, [name])
       BindPattern pat -> do
         typedPat <- lowerAndInsertPattern pat
-        unifyOrRollback (patternAnnotation typedPat) exprType
+        atSource (patternLocation typedPat) $ unifyOrRollback (patternAnnotation typedPat) exprType
         -- the pattern bound everything new in the current scope
         namesAfter <- gets (SymTab.currentScopeNames . symbolTable)
         return (typedPat, namesAfter \\ namesBefore)
@@ -926,7 +956,7 @@ lowerAndInsertBindings isRec letBindings = withScopeRestore False $ do
   -- and so do any type variables they share with the others
   let (generalizable, restricted) = partition (\(_, _, isValue) -> isValue) results
   restrictedVars <- fmap Data.Set.unions $ forM (concatMap (\(_, names, _) -> names) restricted) $ \name -> do
-    scheme <- liftEither $ SymTab.resolveValueInLast symtab (Ast.Path Nothing name)
+    scheme <- liftInferEither $ SymTab.resolveValueInLast symtab (Ast.Path Nothing name)
     case scheme of
       Forall _ tp -> liftTypes $ freeTypeVars tp
   generalized <- liftTypes $ SymTab.generalizeNames (Data.Set.union outerVars restrictedVars) (concatMap (\(_, names, _) -> names) generalizable) symtab

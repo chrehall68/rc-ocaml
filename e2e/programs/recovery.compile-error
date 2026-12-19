@@ -1,4 +1,9 @@
-Unexpected token
-Parse error on TokenRParen
-Cannot unify types TBool and TInt
+Unexpected token \ at line 2, column 15
+
+Parse error on TokenRParen at line 3, column 14 to line 3, column 15
+
+Cannot unify types TBool and TInt at line 4, column 16 to line 4, column 24
+
 Pattern matching not exhaustive.
+  At line 5, column 18 to line 5, column 46
+  Example of a value not matched: false

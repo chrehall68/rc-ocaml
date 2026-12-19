@@ -1,5 +1,6 @@
 module PatternSpec (spec) where
 
+import AstTestSupport (withoutSpans)
 import Frontend.Ast hiding (pat)
 import Frontend.Lexer (alexScanTokens)
 import Frontend.Parser (parsePattern)
@@ -7,7 +8,7 @@ import Frontend.Tokens
 import Test.Hspec
 
 pat :: String -> Either String Pattern
-pat source = alexScanTokens source >>= parsePattern
+pat src = withoutSpans <$> (alexScanTokens src >>= parsePattern)
 
 name :: String -> Pattern
 name = PatternVariable
@@ -23,6 +24,13 @@ typeName = TypeName . ExtendedPath Nothing
 
 spec :: Spec
 spec = do
+  it "locates a standalone pattern and its nested pattern" $
+    (alexScanTokens " M.([x])" >>= parsePattern) `shouldBe`
+      Right (PatternLocated (SourceSpan (1, 2) (1, 9))
+        (PatternLocalOpen (ModulePath ["M"])
+          (PatternLocated (SourceSpan (1, 4) (1, 9))
+            (PatternList [PatternLocated (SourceSpan (1, 6) (1, 7)) (name "x")]))))
+
   describe "atomic patterns" $ do
     it "parses variables and wildcards" $ do
       pat "x" `shouldBe` Right (name "x")

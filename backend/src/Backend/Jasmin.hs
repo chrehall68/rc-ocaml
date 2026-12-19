@@ -31,7 +31,7 @@ import Intermediate.TypedAst
 generateJasmin :: String -> CapturedTProgram -> Either String [(String, String)]
 generateJasmin className (CapturedTProgram (TProgram definitions)) = do
   unless (validClassName className) $ Left ("Invalid JVM class name " ++ show className)
-  ((_, code), finalState) <- runStateT (foldM emitDefinition (Map.empty, mempty) definitions) (Supply className 1 0 0 [])
+  ((_, code), finalState) <- runStateT (foldM emitDefinition (Map.empty, mempty) definitions) (Supply className 1 0 0 [] Nothing)
   mainMethod <- method "public static main([Ljava/lang/String;)V" (nextLocal finalState) code "return"
   let mainClass = unlines ([".class public " ++ className, ".super java/lang/Object", ""] ++ mainMethod)
       functions = closures finalState
@@ -68,7 +68,7 @@ emitBindings env False bindings =
   -- A parallel let group evaluates its RHSs in the original environment.
   foldM bind (env, mempty) bindings
   where
-    bind (newEnv, code) (TLetBinding pat rhs) = case pat of
+    bind (newEnv, code) (TLetBinding pat rhs) = case unlocatedPattern pat of
       TPVariable ty name -> do
         rhsCode <- emitExpr env rhs
         local <- freshLocal ty
@@ -91,9 +91,9 @@ emitRecursiveBindings env bindings = do
   fillCode <- mapM (fill newEnv) created
   pure (newEnv, mconcat [code | (_, _, _, code) <- created] <> mconcat fillCode)
   where
-    create (TLetBinding pat rhs) = case pat of
+    create (TLetBinding pat rhs) = case unlocatedPattern pat of
       TPVariable ty name -> do
-        closure <- case rhs of
+        closure <- emitAt (exprSpan rhs) $ case unlocatedExpr rhs of
           TEFunction {} -> emitClosure rhs
           -- TODO: ugh we need to reject these somehow in our intermediate tier
           _ -> reject "recursive bindings of values other than functions"
@@ -106,7 +106,7 @@ emitRecursiveBindings env bindings = do
 
 -- emit the class for a function expression
 emitClosure :: TExpr Captures -> Emit Closure
-emitClosure function = case function of
+emitClosure function = emitAt (exprSpan function) $ case unlocatedExpr function of
   -- labels only matter for matching up arguments, which has already happened
   TEFunction captures _ _ cases@(TCase _ _ body :| _) ->
     emitFunction emitExpr captures (exprType body) cases
@@ -120,6 +120,7 @@ emitDiscarded env expression = do
 
 emitExpr :: Env -> TExpr Captures -> Emit Code
 emitExpr env expression = case expression of
+  TELocated location inner -> emitAt (Just location) (emitExpr env inner)
   TEConstant constant -> emitConstant constant
   TEVar _ (Path Nothing name) -> case Map.lookup name env of
     Just local -> pure (access "load" 1 local)

@@ -8,7 +8,7 @@
 module Intermediate.InProgressTypedAst where
 
 import Data.List.NonEmpty (NonEmpty)
-import Frontend.Ast (Path, TypeDefinition)
+import Frontend.Ast (Path, SourceSpan, TypeDefinition)
 import Frontend.Tokens (IntLiteral)
 import Intermediate.Builtin (BuiltinOp)
 import Intermediate.SymbolTable (ConstructorInfo, FieldInfo)
@@ -35,7 +35,8 @@ data TConstant
 -- thus for TEApply, t is the result of the application,
 -- while for TEFunction t is the whole arrow type
 data TExpr t
-  = TEConstant t TConstant
+  = TELocated SourceSpan (TExpr t)
+  | TEConstant t TConstant
   | -- a (potentially module-qualified) value name, including operators like (+)
     TEVar t Path
   | -- a name that refers to a predefined function or operator
@@ -84,7 +85,8 @@ data TLetBinding t = TLetBinding (TPattern t) (TExpr t)
   deriving (Show, Eq, Functor, Foldable, Traversable)
 
 data TPattern t
-  = TPVariable t String
+  = TPLocated SourceSpan (TPattern t)
+  | TPVariable t String
   | TPWildcard t
   | TPConstant t TConstant
   | TPAlias t (TPattern t) String
@@ -119,6 +121,7 @@ newtype TProgram t = TProgram [TDefinition t]
 -- the type of an expression is the annotation on its outermost node
 exprAnnotation :: TExpr t -> t
 exprAnnotation e = case e of
+  TELocated _ inner -> exprAnnotation inner
   TEConstant t _ -> t
   TEVar t _ -> t
   TEBuiltinVar t _ -> t
@@ -139,6 +142,7 @@ exprAnnotation e = case e of
 
 patternAnnotation :: TPattern t -> t
 patternAnnotation p = case p of
+  TPLocated _ inner -> patternAnnotation inner
   TPVariable t _ -> t
   TPWildcard t -> t
   TPConstant t _ -> t
@@ -151,3 +155,8 @@ patternAnnotation p = case p of
   TPRecord t _ _ -> t
   TPLazy t _ -> t
   TPException t _ -> t
+
+-- Recognize lowered expression shapes through any source annotations.
+unlocatedExpr :: TExpr t -> TExpr t
+unlocatedExpr (TELocated _ inner) = unlocatedExpr inner
+unlocatedExpr expression = expression

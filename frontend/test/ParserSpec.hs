@@ -1,15 +1,19 @@
 module ParserSpec (spec) where
 
+import AstTestSupport (withoutSpans)
 import Data.List.NonEmpty (fromList)
 import Frontend.Ast
 import Frontend.Lexer (alexScanTokens, alexScanTokensRecovering)
-import Frontend.Parser (parse, parseRecovering)
+import Frontend.Parser (parse, parsePattern, parseRecovering)
 import Frontend.Tokens
 import Test.Hspec
 
 -- lex and parse a whole source string
 parseSource :: String -> Either String Program
-parseSource src = alexScanTokens src >>= parse
+parseSource = fmap withoutSpans . parseLocatedSource
+
+parseLocatedSource :: String -> Either String Program
+parseLocatedSource src = alexScanTokens src >>= parse
 
 -- the expressions of a program made only of items from the implementation
 exprsOf :: String -> Either String [Expr]
@@ -52,34 +56,65 @@ intPat v = PatternConstant (ConstantInt (IntLiteral {Frontend.Tokens.value = v, 
 
 spec :: Spec
 spec = do
+  describe "source spans" $ do
+    it "locates a multiline match, its patterns, and its nested expressions" $
+      parseLocatedSource "match (Some 1) with\n| Some x -> x + 2\n| None -> 0"
+        `shouldBe` Right (Program UnitInterface (UnitImplementation (Just (ModuleItems
+          [Expr (ExprLocated (SourceSpan (1, 1) (3, 12)) (ExprMatch
+            (ExprLocated (SourceSpan (1, 7) (1, 15))
+              (ExprNonconstantVariant (Path Nothing "Some")
+                (ExprLocated (SourceSpan (1, 13) (1, 14)) (int 1))))
+            [ ( PatternLocated (SourceSpan (2, 3) (2, 9))
+                  (PatternVariant (Path Nothing "Some")
+                    (PatternLocated (SourceSpan (2, 8) (2, 9)) (PatternVariable "x"))),
+                Nothing,
+                ExprLocated (SourceSpan (2, 13) (2, 18)) (infixE "+"
+                  (ExprLocated (SourceSpan (2, 13) (2, 14)) (var "x"))
+                  (ExprLocated (SourceSpan (2, 17) (2, 18)) (int 2)))
+              ),
+              ( PatternLocated (SourceSpan (3, 3) (3, 7))
+                  (PatternConstant (ConstantVariant (Path Nothing "None"))),
+                Nothing,
+                ExprLocated (SourceSpan (3, 11) (3, 12)) (int 0)
+              )
+            ]))]))))
+    it "keeps original coordinates when recovery skips an item" $ do
+      let (_, tokens) = alexScanTokensRecovering "let a = )\nlet b = 2"
+      snd (parseRecovering tokens) `shouldBe`
+        Program UnitInterface (UnitImplementation (Just (ModuleItems
+          [Definition (DefinitionLet False
+            [LetBindingTyped "b" [] Nothing Nothing
+              (ExprLocated (SourceSpan (2, 9) (2, 10)) (int 2))])])))
+
   describe "top-level error recovery" $ do
     it "retains valid definitions around multiple syntax errors" $ do
       let (_, tokens) = alexScanTokensRecovering "let a = 1\nlet b = )\nlet c = 2\nlet d = )\nlet e = 3"
           (errors, program) = parseRecovering tokens
-      length errors `shouldBe` 2
-      Right program `shouldBe` parseSource "let a = 1\nlet c = 2\nlet e = 3"
+      errors `shouldBe` ["Parse error on TokenRParen at line 2, column 9 to line 2, column 10",
+                         "Parse error on TokenRParen at line 4, column 9 to line 4, column 10"]
+      Right (withoutSpans program) `shouldBe` parseSource "let a = 1\nlet c = 2\nlet e = 3"
     it "discards an item containing an invalid token without a duplicate parse error" $ do
       let (lexErrors, tokens) = alexScanTokensRecovering "let a = 1\nlet b = \\ 2\nlet c = 3"
           (errors, program) = parseRecovering tokens
       length lexErrors `shouldBe` 1
       errors `shouldBe` []
-      Right program `shouldBe` parseSource "let a = 1\nlet c = 3"
+      Right (withoutSpans program) `shouldBe` parseSource "let a = 1\nlet c = 3"
     it "resumes at a separator after an unmatched delimiter" $ do
       let (_, tokens) = alexScanTokensRecovering "let x = ( ;; let y = 2"
           (errors, program) = parseRecovering tokens
       length errors `shouldBe` 1
-      Right program `shouldBe` parseSource "let y = 2"
+      Right (withoutSpans program) `shouldBe` parseSource "let y = 2"
     it "does not split a valid nested let expression" $ do
       let input = "let a = let b = 1 in b\nlet c = 2"
           (_, tokens) = alexScanTokensRecovering input
           (errors, program) = parseRecovering tokens
       errors `shouldBe` []
-      Right program `shouldBe` parseSource input
+      Right (withoutSpans program) `shouldBe` parseSource input
     it "skips a nested let while recovering from an earlier syntax error" $ do
       let (_, tokens) = alexScanTokensRecovering "let bad = if true then ) else let local = 1 in local\nlet good = 2"
           (errors, program) = parseRecovering tokens
       length errors `shouldBe` 1
-      Right program `shouldBe` parseSource "let good = 2"
+      Right (withoutSpans program) `shouldBe` parseSource "let good = 2"
     it "terminates after an error at end of input" $ do
       let (_, tokens) = alexScanTokensRecovering "let x ="
       fst (parseRecovering tokens) `shouldBe` ["Parse error at end of input"]
@@ -87,8 +122,10 @@ spec = do
   describe "programs" $ do
     it "parses an empty program" $
       parseSource "" `shouldBe` Right (Program UnitInterface (UnitImplementation Nothing))
-    it "rejects stray tokens" $
-      parseSource ")" `shouldSatisfy` isLeft
+    it "reports positions for stray tokens" $
+      parseSource "\n  )" `shouldBe` Left "Parse error on TokenRParen at line 2, column 3 to line 2, column 4"
+    it "reports positions in pattern errors" $
+      (alexScanTokens ")" >>= parsePattern) `shouldBe` Left "Parse error on TokenRParen at line 1, column 1 to line 1, column 2"
     it "rejects two expressions without a ;; between them" $
       exprsOf "C 1 2" `shouldSatisfy` isLeft
 

@@ -19,6 +19,7 @@ import Intermediate.TypedAst
 -- since parts of the value are kept in locals while they're being matched.
 bindPattern :: Maybe String -> Env -> TPattern -> Emit (Env, Code)
 bindPattern failure env pat = case pat of
+  TPLocated location inner -> emitAt (Just location) (bindPattern failure env inner)
   TPVariable ty name -> bindName env ty name
   TPWildcard _ -> pure (env, discarded)
   TPConstant constant -> case failure of
@@ -61,7 +62,7 @@ bindPattern failure env pat = case pat of
   _ -> reject "array, lazy, exception or polymorphic variant patterns"
   where
     discarded = instruction (-1) "pop"
-    element fields (current, code) (index, elementPattern) = case elementPattern of
+    element fields (current, code) (index, elementPattern) = case unlocatedPattern elementPattern of
       TPWildcard _ -> pure (current, code)
       _ -> do
         (newEnv, elementCode) <- bindPattern failure current elementPattern

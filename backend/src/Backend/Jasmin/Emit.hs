@@ -9,6 +9,8 @@ module Backend.Jasmin.Emit
     Compile,
     kind,
     reject,
+    emitAt,
+    liftEmitEither,
     freshLocal,
     freshTemporary,
     freshLabel,
@@ -22,8 +24,9 @@ module Backend.Jasmin.Emit
 where
 
 import Backend.Jasmin.Code
-import Control.Monad.State.Strict (StateT, get, lift, put)
+import Control.Monad.State.Strict (StateT, get, gets, lift, modify, put)
 import qualified Data.Map.Strict as Map
+import Frontend.Ast (SourceSpan, renderSourceSpan)
 import Intermediate.Type (Type (..), builtinTypeName)
 import Intermediate.TypedAst (Captures, TExpr)
 
@@ -62,7 +65,8 @@ data Supply = Supply
     nextLocal :: Int,
     nextLabel :: Int,
     nextClosure :: Int,
-    closures :: [(String, String)] -- most recently finished first
+    closures :: [(String, String)], -- most recently finished first
+    sourceLocation :: Maybe SourceSpan
   }
 
 type Emit = StateT Supply (Either String)
@@ -72,7 +76,22 @@ type Emit = StateT Supply (Either String)
 type Compile = Env -> TExpr Captures -> Emit Code
 
 reject :: String -> Emit a
-reject feature = lift (Left ("Jasmin backend does not support " ++ feature))
+reject feature = liftEmitEither (Left ("Jasmin backend does not support " ++ feature))
+
+emitAt :: Maybe SourceSpan -> Emit a -> Emit a
+emitAt Nothing action = action
+emitAt (Just location) action = do
+  enclosing <- gets sourceLocation
+  modify (\supply -> supply {sourceLocation = Just location})
+  result <- action
+  modify (\supply -> supply {sourceLocation = enclosing})
+  pure result
+
+liftEmitEither :: Either String a -> Emit a
+liftEmitEither (Right value) = pure value
+liftEmitEither (Left message) = do
+  location <- gets sourceLocation
+  lift (Left (message ++ maybe "" ((" at " ++) . renderSourceSpan) location))
 
 freshLocal :: Type -> Emit Local
 freshLocal ty = do

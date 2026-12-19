@@ -3,6 +3,7 @@ module Main (main) where
 import Backend.Jasmin (generateJasmin)
 import Control.Monad (forM, unless)
 import Data.Char (toUpper)
+import Data.List (intercalate)
 import Frontend.Lexer (alexScanTokensRecovering)
 import Frontend.Parser (parseRecovering)
 import Intermediate.FreeVariables (annotateCaptures)
@@ -54,7 +55,7 @@ compileFile inputFile = do
       (typeErrors, typedResult) = lowerAndInferRecovering ast
       matchResult = typedResult >>= checkExhaustiveness
       diagnostics = lexErrors ++ parseErrors ++ typeErrors ++ either (: []) (const []) matchResult
-  unless (null diagnostics) $ failWith (unlines diagnostics)
+  unless (null diagnostics) $ failWith (intercalate "\n\n" diagnostics)
   matchCheckedAst <- orExit matchResult
   classes <- orExit $ generateJasmin outputName (annotateCaptures matchCheckedAst)
   createDirectoryIfMissing True outputDirectory

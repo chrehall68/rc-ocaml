@@ -54,6 +54,10 @@ main = hspec $ describe "generateJasmin" $ do
     let expression = TEArray TInt (integer 1 :| [])
     generateExpressions [expression] `shouldSatisfy` either (isInfixOf "nonempty arrays") (const False)
 
+  it "locates an unsupported expression inside a binding" $
+    compile "let r = if true then [|1|] else [||]"
+      `shouldBe` Left "Jasmin backend does not support nonempty arrays at line 1, column 22 to line 1, column 27"
+
   it "rejects invalid class names before rendering" $
     generate "example//Program" (TProgram []) `shouldBe` Left "Invalid JVM class name \"example//Program\""
 

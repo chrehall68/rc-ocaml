@@ -1,6 +1,9 @@
-module Frontend.Tokens (Token (..), IntLiteral (..), IntRepresentation (..), infixToken, decodeOcamlInt, decodeOcamlDouble, decodeChar, decodeUnicodeChar) where
+{-# LANGUAGE DeriveDataTypeable #-}
+
+module Frontend.Tokens (Token (..), TokenType (..), IntLiteral (..), IntRepresentation (..), infixToken, decodeOcamlInt, decodeOcamlDouble, decodeChar, decodeUnicodeChar) where
 
 import Data.Char
+import Data.Data (Data)
 import Numeric
 
 data IntRepresentation
@@ -8,15 +11,15 @@ data IntRepresentation
   | Int32
   | Int64
   | NativeInt
-  deriving (Show, Eq)
+  deriving (Show, Eq, Data)
 
 data IntLiteral = IntLiteral
   { value :: Integer,
     representation :: IntRepresentation
   }
-  deriving (Show, Eq)
+  deriving (Show, Eq, Data)
 
-data Token
+data TokenType
   = TokenInvalid
   | TokenCapitalizedIdentifier String
   | TokenLowercaseIdentifier String
@@ -141,10 +144,18 @@ data Token
   | TokenEOF
   deriving (Show, Eq)
 
+-- Positions are 1-based (line, column); the end is exclusive. Tabs use Alex tab stops.
+data Token = Token
+  { token_type :: TokenType,
+    start_position :: (Int, Int),
+    end_position :: (Int, Int)
+  }
+  deriving (Show, Eq)
+
 -- classifies an infix symbol by its precedence level, as in
 -- https://ocaml.org/manual/5.3/expr.html#ss:precedence-and-associativity
 -- this makes the parser's job of assigning precedence possible
-infixToken :: String -> Token
+infixToken :: String -> TokenType
 infixToken s = case s of
   '#' : _ -> TokenHashOp s
   '*' : '*' : _ -> TokenInfix4 s

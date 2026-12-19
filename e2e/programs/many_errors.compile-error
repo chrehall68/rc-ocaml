@@ -1,0 +1,39 @@
+Unexpected token \ at line 2, column 15
+
+Unexpected token \ at line 7, column 19
+
+Unexpected token \ at line 12, column 23
+
+Unexpected token \ at line 17, column 27
+
+Parse error on TokenRParen at line 3, column 14 to line 3, column 15
+
+Parse error on TokenRParen at line 8, column 18 to line 8, column 19
+
+Parse error on TokenRParen at line 13, column 22 to line 13, column 23
+
+Parse error on TokenRParen at line 18, column 26 to line 18, column 27
+
+Cannot unify types TBool and TInt at line 4, column 16 to line 4, column 24
+
+Cannot unify types TBool and TInt at line 9, column 20 to line 9, column 28
+
+Cannot unify types TBool and TInt at line 14, column 24 to line 14, column 32
+
+Cannot unify types TBool and TInt at line 19, column 28 to line 19, column 36
+
+Pattern matching not exhaustive.
+  At line 5, column 18 to line 5, column 46
+  Example of a value not matched: false
+
+Pattern matching not exhaustive.
+  At line 10, column 22 to line 10, column 50
+  Example of a value not matched: false
+
+Pattern matching not exhaustive.
+  At line 15, column 26 to line 15, column 54
+  Example of a value not matched: false
+
+Pattern matching not exhaustive.
+  At line 20, column 30 to line 20, column 58
+  Example of a value not matched: false

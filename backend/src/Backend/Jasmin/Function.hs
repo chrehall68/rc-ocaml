@@ -14,7 +14,7 @@ import Backend.Jasmin.Code
 import Backend.Jasmin.Emit
 import Backend.Jasmin.Match
 import Control.Monad (forM)
-import Control.Monad.State.Strict (get, lift, put)
+import Control.Monad.State.Strict (get, put)
 import Data.Char (isAsciiLower, isAsciiUpper, isDigit)
 import Data.List.NonEmpty (NonEmpty)
 import qualified Data.Map.Strict as Map
@@ -114,7 +114,7 @@ emitFunction compile captured result cases = do
           <> casesCode
           <> boxCode
   inner <- get -- gets inner scope since we just compiled casesCode
-  applyMethod <- lift (method ("public " ++ applySignature) (nextLocal inner) code "areturn")
+  applyMethod <- liftEmitEither (method ("public " ++ applySignature) (nextLocal inner) code "areturn")
   let fields = [".field public " ++ fieldName ++ " " ++ fieldType | Capture _ _ (Just (Field fieldName fieldType)) <- captures]
       source =
         unlines $

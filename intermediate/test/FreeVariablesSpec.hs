@@ -1,10 +1,11 @@
 module FreeVariablesSpec (spec) where
 
 import Data.List.NonEmpty (NonEmpty (..))
+import Frontend.Ast (SourceSpan (..))
 import Frontend.Lexer (alexScanTokens)
 import Frontend.Parser (parse)
 import Intermediate.FreeVariables
-import Intermediate.MatchChecker (ExhaustiveTProgram (..))
+import Intermediate.MatchChecker (ExhaustiveTProgram (..), checkExhaustiveness)
 import Intermediate.Type (ArgLabel (..), Type (..))
 import Intermediate.TypeAnnotator (lowerAndInfer)
 import Intermediate.TypedAst
@@ -22,7 +23,7 @@ capturesIn src = do
     TDefinitionLet _ [TLetBinding _ e] -> Right (functions e)
     _ -> Left "the source must end with an expression or a single binding"
   where
-    functions expression = case expression of
+    functions expression = case unlocatedExpr expression of
       TEFunction captures _ _ (TCase _ _ body :| _) -> captures : functions body
       TEFor _ _ _ _ body -> functions body
       TEMatch _ (TCase _ _ body :| _) -> functions body
@@ -45,6 +46,19 @@ capturedBy = capturedAfter ""
 spec :: Spec
 spec = do
   describe "functions" $ do
+    it "preserves expression and pattern spans when annotating captures" $ do
+      let source = "fun x -> x + 1"
+      exhaustive <- either fail pure (alexScanTokens source >>= parse >>= lowerAndInfer >>= checkExhaustiveness)
+      case annotateCaptures exhaustive of
+        CapturedTProgram (TProgram [TDefinitionExpr fn]) ->
+          case unlocatedExpr fn of
+            TEFunction captures _ _ (TCase pat _ body :| []) -> do
+              captures `shouldBe` []
+              exprSpan fn `shouldBe` Just (SourceSpan (1, 1) (1, 15))
+              patternSpan pat `shouldBe` Just (SourceSpan (1, 5) (1, 6))
+              exprSpan body `shouldBe` Just (SourceSpan (1, 10) (1, 15))
+            other -> expectationFailure ("expected a function, got " ++ show other)
+        other -> expectationFailure ("expected one expression, got " ++ show other)
     it "does not include the parameter" $
       capturedBy "fun x -> x" `shouldBe` Right []
     it "includes a variable from outside" $

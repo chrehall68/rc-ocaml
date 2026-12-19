@@ -1,8 +1,32 @@
 Pattern matching not exhaustive.
-Example of a value not matched: false
-Example of a value not matched: 1
-Example of a value not matched: 0.
-Example of a value not matched: '\000'
-Example of a value not matched: "aa"
-Example of a value not matched: (false, false, 0)
-Example of a value not matched: Some 1
+  At line 2, column 1 to line 4, column 20
+  Example of a value not matched: false
+  (However, some guarded clause may match this value.)
+
+Pattern matching not exhaustive.
+  At line 8, column 1 to line 10, column 48
+  Example of a value not matched: 1
+  (However, some guarded clause may match this value.)
+
+Pattern matching not exhaustive.
+  At line 14, column 1 to line 16, column 41
+  Example of a value not matched: 0.
+  (However, some guarded clause may match this value.)
+
+Pattern matching not exhaustive.
+  At line 19, column 1 to line 21, column 41
+  Example of a value not matched: '\000'
+  (However, some guarded clause may match this value.)
+
+Pattern matching not exhaustive.
+  At line 23, column 1 to line 27, column 41
+  Example of a value not matched: "aa"
+  (However, some guarded clause may match this value.)
+
+Pattern matching not exhaustive.
+  At line 30, column 1 to line 33, column 22
+  Example of a value not matched: (false, false, 0)
+
+Pattern matching not exhaustive.
+  At line 41, column 1 to line 43, column 13
+  Example of a value not matched: Some 1
