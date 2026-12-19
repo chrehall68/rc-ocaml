@@ -1,6 +1,0 @@
-# /Users/noah/.opam/5.2.0+ox/bin/dune pkg enabled --root /Users/noah/Documents/CS153/rc-ocaml
-# OCAMLPARAM: unset
-# Shared cache: enabled-except-user-rules
-# Shared cache location: /Users/noah/.cache/dune/db
-# Workspace root: /Users/noah/Documents/CS153/rc-ocaml
-# Auto-detected concurrency: 12

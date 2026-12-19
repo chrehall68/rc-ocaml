@@ -6,3 +6,4 @@ dist-newstyle
 *.j
 *.class
 out/
+_build/
