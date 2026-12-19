@@ -330,6 +330,7 @@ reference symtab tp path = case SymTab.resolveBuiltin symtab path of
 lowerExpr :: Ast.Expr -> LowerAndInferM (TExpr Type)
 lowerExpr expr =
   case expr of
+    Ast.ExprLocated _ inner -> lowerExpr inner
     Ast.ExprConstant rawConstant -> do
       (constant, t) <- lowerConstant rawConstant
       return $ TEConstant t constant
@@ -630,6 +631,7 @@ lowerConstrainedPattern constraint pat =
 lowerAndInsertPattern :: Ast.Pattern -> LowerAndInferM (TPattern Type)
 lowerAndInsertPattern pat =
   case pat of
+    Ast.PatternLocated _ inner -> lowerAndInsertPattern inner
     Ast.PatternVariable name -> do
       tVar <- liftTypes newTypeVar
       let tp = TVar tVar
@@ -854,6 +856,7 @@ bindMonomorphic name tp = do
 -- keeping all types inside the TArrows as typevars
 functionShape :: Ast.Expr -> LowerAndInferM Type
 functionShape expr = case expr of
+  Ast.ExprLocated _ inner -> functionShape inner
   Ast.ExprLambda {Ast.parameters = params, Ast.body = body} -> do
     result <- functionShape body
     foldrM (\param rest -> (\argument -> TArrow (parameterLabel param) argument rest) <$> unknown) result params

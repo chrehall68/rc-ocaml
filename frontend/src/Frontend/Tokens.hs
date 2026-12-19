@@ -1,6 +1,9 @@
+{-# LANGUAGE DeriveDataTypeable #-}
+
 module Frontend.Tokens (Token (..), TokenType (..), IntLiteral (..), IntRepresentation (..), infixToken, decodeOcamlInt, decodeOcamlDouble, decodeChar, decodeUnicodeChar) where
 
 import Data.Char
+import Data.Data (Data)
 import Numeric
 
 data IntRepresentation
@@ -8,13 +11,13 @@ data IntRepresentation
   | Int32
   | Int64
   | NativeInt
-  deriving (Show, Eq)
+  deriving (Show, Eq, Data)
 
 data IntLiteral = IntLiteral
   { value :: Integer,
     representation :: IntRepresentation
   }
-  deriving (Show, Eq)
+  deriving (Show, Eq, Data)
 
 data TokenType
   = TokenInvalid

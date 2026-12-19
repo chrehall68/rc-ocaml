@@ -1,5 +1,6 @@
 module TypeDefinitionSpec (spec) where
 
+import AstTestSupport (withoutSpans)
 import Frontend.Ast
 import Data.Either (isLeft)
 import Frontend.Lexer (alexScanTokens)
@@ -18,7 +19,7 @@ itemsOf :: String -> Either String [DefinitionOrExpr]
 itemsOf src = alexScanTokens src >>= parse >>= items
   where
     items (Program _ (UnitImplementation Nothing)) = Right []
-    items (Program _ (UnitImplementation (Just (ModuleItems is)))) = Right is
+    items (Program _ (UnitImplementation (Just (ModuleItems is)))) = Right (withoutSpans is)
 
 -- a single, non-recursive-flagged definition with no parameters or constraints
 simple :: String -> Maybe TypeExpr -> Maybe TypeRepresentation -> TypeDefinition

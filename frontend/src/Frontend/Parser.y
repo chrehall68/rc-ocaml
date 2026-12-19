@@ -3,6 +3,8 @@
 -- and desugar any names so that the intermediate tier doesn't need to know
 -- about any name desugaring (ie with prefixes)
 
+{-# LANGUAGE DeriveFunctor #-}
+
 module Frontend.Parser where
 -- Import any AST or token types needed here
 import Frontend.Ast
@@ -50,21 +52,21 @@ import qualified Data.List.NonEmpty  as NonEmpty
 
 %token
       -- literals and identifiers
-      INT         { Token { token_type = TokenInt $$ } }
-      DOUBLE      { Token { token_type = TokenDouble $$ } }
-      CHAR        { Token { token_type = TokenChar $$ } }
-      STRING      { Token { token_type = TokenString $$ } }
-      LABEL       { Token { token_type = TokenLabel $$ } }
-      OPTLABEL    { Token { token_type = TokenOptionalLabel $$ } }
-      UIDENT      { Token { token_type = TokenCapitalizedIdentifier $$ } }
-      LIDENT      { Token { token_type = TokenLowercaseIdentifier $$ } }
+      INT         { Token { token_type = TokenInt _ } }
+      DOUBLE      { Token { token_type = TokenDouble _ } }
+      CHAR        { Token { token_type = TokenChar _ } }
+      STRING      { Token { token_type = TokenString _ } }
+      LABEL       { Token { token_type = TokenLabel _ } }
+      OPTLABEL    { Token { token_type = TokenOptionalLabel _ } }
+      UIDENT      { Token { token_type = TokenCapitalizedIdentifier _ } }
+      LIDENT      { Token { token_type = TokenLowercaseIdentifier _ } }
       INFIXOP0    { Token { token_type = TokenInfix0 $$ } }
       INFIXOP1    { Token { token_type = TokenInfix1 $$ } }
       INFIXOP2    { Token { token_type = TokenInfix2 $$ } }
       INFIXOP3    { Token { token_type = TokenInfix3 $$ } }
       INFIXOP4    { Token { token_type = TokenInfix4 $$ } }
       HASHOP      { Token { token_type = TokenHashOp $$ } }
-      PREFIX      { Token { token_type = TokenPrefix $$ } }
+      PREFIX      { Token { token_type = TokenPrefix _ } }
 
       -- keywords
       AND         { Token { token_type = TokenAnd } }
@@ -196,11 +198,11 @@ many1(p)
 
 -- naming objects
 ValueName
-  : LIDENT                      { $1 }
-  | '(' OperatorName ')'        { $2 }
+  : LIDENT                      { withSpan $1 (identifierText $1) }
+  | '(' OperatorName ')'        { spanning $1 $3 $2 }
 
 OperatorName
-  : PREFIX                      { $1 }
+  : PREFIX                      { prefixText $1 }
   | InfixOp                     { $1 }
 
 -- infix operators, grouped by precedence level (see precedence table at
@@ -256,35 +258,35 @@ InfixOp4
   | LSR                         { "lsr" }
   | ASR                         { "asr" }
 
-ConstrName      : UIDENT        { $1 }
-TagName         : UIDENT        { $1 }
-TypeconstrName  : LIDENT        { $1 }
-FieldName       : LIDENT        { $1 }
-ModuleName      : UIDENT        { $1 }
-ModtypeName     : UIDENT        { $1 }
-                | LIDENT        { $1 }
-ClassName       : LIDENT        { $1 }
-InstVarName     : LIDENT        { $1 }
-MethodName      : LIDENT        { $1 }
+ConstrName      : UIDENT        { identifierText $1 }
+TagName         : UIDENT        { withSpan $1 (identifierText $1) }
+TypeconstrName  : LIDENT        { withSpan $1 (identifierText $1) }
+FieldName       : LIDENT        { withSpan $1 (identifierText $1) }
+ModuleName      : UIDENT        { withSpan $1 (identifierText $1) }
+ModtypeName     : UIDENT        { identifierText $1 }
+                | LIDENT        { identifierText $1 }
+ClassName       : LIDENT        { identifierText $1 }
+InstVarName     : LIDENT        { identifierText $1 }
+MethodName      : LIDENT        { identifierText $1 }
 
 -- referring to named objects
 -- ValuePath and Constr both start with a module path, so they share ModulePath
 -- and only diverge after the last `.` (LIDENT/operator => value, otherwise the
 -- final UIDENT of the path is the constructor)
 ValuePath
-  : ValueName                   { Path Nothing $1 }
-  | ModulePath '.' ValueName    { Path (Just $1) $3 }
+  : ValueName                   { fmap (Path Nothing) $1 }
+  | ModulePath '.' ValueName    { spanning $1 $3 (Path (Just (unspan $1)) (unspan $3)) }
 
 Constr
-  : ModulePath %prec BELOW_DOT  { constrOfPath $1 }
+  : ModulePath %prec BELOW_DOT  { fmap constrOfPath $1 }
 
 Typeconstr
-  : TypeconstrName                          { ExtendedPath Nothing $1 }
-  | ExtendedModuleName '.' Typeconstr       { qualifyType $1 $3 }
+  : TypeconstrName                          { fmap (ExtendedPath Nothing) $1 }
+  | ExtendedModuleName '.' Typeconstr       { spanning $1 $3 (qualifyType (unspan $1) (unspan $3)) }
 
 Field
-  : FieldName                   { Path Nothing $1 }
-  | ModulePath '.' FieldName    { Path (Just $1) $3 }
+  : FieldName                   { fmap (Path Nothing) $1 }
+  | ModulePath '.' FieldName    { spanning $1 $3 (Path (Just (unspan $1)) (unspan $3)) }
 
 ModtypePath
   : ModtypeName                             { ExtendedPath Nothing $1 }
@@ -292,23 +294,23 @@ ModtypePath
 
 ClassPath
   : ClassName                   { Path Nothing $1 }
-  | ModulePath '.' ClassName    { Path (Just $1) $3 }
+  | ModulePath '.' ClassName    { Path (Just (unspan $1)) $3 }
 
 ClasstypePath
   : ClassName                               { ExtendedPath Nothing $1 }
   | ExtendedModulePath '.' ClassName        { ExtendedPath (Just $1) $3 }
 
 ModulePath
-  : ModuleName                  { ModulePath [$1] }
-  | ModulePath '.' ModuleName   { appendModule $1 $3 }
+  : ModuleName                  { fmap (ModulePath . pure) $1 }
+  | ModulePath '.' ModuleName   { spanning $1 $3 (appendModule (unspan $1) (unspan $3)) }
 
-DotExtendedModuleName : '.' ExtendedModuleName { $2 }
+DotExtendedModuleName : '.' ExtendedModuleName { unspan $2 }
 ExtendedModulePath
-  : ExtendedModuleName many(DotExtendedModuleName)                  { ExtendedModulePath ($1 : $2) }
+  : ExtendedModuleName many(DotExtendedModuleName)                  { ExtendedModulePath (unspan $1 : $2) }
 
 ExtendedModuleName
-  : ModuleName                                      { ExtendedModuleName $1 [] }
-  | ExtendedModuleName '(' ExtendedModulePath ')'   { applyFunctor $1 $3 }
+  : ModuleName                                      { fmap (\name -> ExtendedModuleName name []) $1 }
+  | ExtendedModuleName '(' ExtendedModulePath ')'   { spanning $1 $4 (applyFunctor (unspan $1) $3) }
 
 -- 11.4 Type Expressions (https://ocaml.org/manual/5.3/types.html)
 -- These forms allow type constraints in expressions, patterns, and records.
@@ -330,15 +332,15 @@ TypeTupleTail
 
 AppliedType
   : AtomicType                          { $1 }
-  | AppliedType Typeconstr              { TypeApplication [$1] $2 }
+  | AppliedType Typeconstr              { TypeApplication [$1] (unspan $2) }
 
 AtomicType
-  : Typeconstr                          { TypeName $1 }
+  : Typeconstr                          { TypeName (unspan $1) }
   | '_'                                 { TypeExprWildcard }
-  | QUOTE LIDENT                        { TypeVariable $2 }
+  | QUOTE LIDENT                        { TypeVariable (identifierText $2) }
   | '(' TypeExpr ')'                    { $2 }
   | '(' TypeExpr ',' TypeExpr TypeArgumentsTail ')' Typeconstr
-                                        { TypeApplication ($2 : $4 : $5) $7 }
+                                        { TypeApplication ($2 : $4 : $5) (unspan $7) }
 
 TypeArgumentsTail
   : {- empty -}                         { [] }
@@ -348,37 +350,37 @@ TypeArgumentsTail
 -- had to break this up into multiple rules to avoid ambiguity
 Constant
   : LiteralConstant      { $1 }
-  | BACKTICK TagName     { ConstantPolymorphicVariant $2 }
-  | Constr               { ConstantVariant $1 }
+  | BACKTICK TagName     { spanning $1 $2 (ConstantPolymorphicVariant (unspan $2)) }
+  | Constr               { fmap ConstantVariant $1 }
 
 -- constants that can't be confused with constructor application
 LiteralConstant
-  : INT                  { ConstantInt $1 }
-  | DOUBLE               { ConstantDouble $1 }
-  | CHAR                 { ConstantChar $1 }
-  | STRING               { ConstantString $1 }
-  | FALSE                { ConstantBool False }
-  | TRUE                 { ConstantBool True }
-  | '(' ')'              { ConstantUnit }
-  | BEGIN END            { ConstantUnit }
-  | '[' ']'              { ConstantList }
-  | '[|' '|]'            { ConstantArray }
+  : INT                  { withSpan $1 (literalValue $1) }
+  | DOUBLE               { withSpan $1 (literalValue $1) }
+  | CHAR                 { withSpan $1 (literalValue $1) }
+  | STRING               { withSpan $1 (literalValue $1) }
+  | FALSE                { withSpan $1 (literalValue $1) }
+  | TRUE                 { withSpan $1 (literalValue $1) }
+  | '(' ')'              { spanning $1 $2 ConstantUnit }
+  | BEGIN END            { spanning $1 $2 ConstantUnit }
+  | '[' ']'              { spanning $1 $2 ConstantList }
+  | '[|' '|]'            { spanning $1 $2 ConstantArray }
 
 -- 11.6 Patterns (https://ocaml.org/manual/5.3/patterns.html)
 -- Each tier follows the OCaml precedence table: lazy binds tighter than
 -- constructor/tag application, which binds tighter than ::, tuples, |, and as.
 Pattern
   : OrPattern                           { $1 }
-  | OrPattern AS ValueName              { PatternAlias $1 $3 }
+  | OrPattern AS ValueName              { locatePattern $1 $3 (PatternAlias $1 (unspan $3)) }
 
 OrPattern
   : TuplePattern                        { $1 }
-  | OrPattern '|' TuplePattern          { PatternOr $1 $3 }
+  | OrPattern '|' TuplePattern          { locatePattern $1 $3 (PatternOr $1 $3) }
 
 TuplePattern
   : ConsPattern                         { $1 }
   | ConsPattern ',' ConsPattern PatternTupleTail
-                                        { PatternTuple ($1 : $3 : $4) }
+                                        { locatePattern $1 (last ($3 : $4)) (PatternTuple ($1 : $3 : $4)) }
 
 PatternTupleTail
   : {- empty -}                         { [] }
@@ -386,43 +388,43 @@ PatternTupleTail
 
 ConsPattern
   : AppliedPattern                      { $1 }
-  | AppliedPattern '::' ConsPattern     { PatternCons $1 $3 }
+  | AppliedPattern '::' ConsPattern     { locatePattern $1 $3 (PatternCons $1 $3) }
 
 AppliedPattern
   : SimplePattern                       { $1 }
-  | Constr AppliedPattern               { PatternVariant $1 $2 }
-  | BACKTICK TagName AppliedPattern     { PatternPolymorphicVariant $2 $3 }
-  | '#' Typeconstr                      { PatternType $2 }
-  | LAZY SimplePattern                  { PatternLazy $2 }
-  | EXCEPTION AppliedPattern            { PatternException $2 }
+  | Constr AppliedPattern               { locatePattern $1 $2 (PatternVariant (unspan $1) $2) }
+  | BACKTICK TagName AppliedPattern     { locatePattern $1 $3 (PatternPolymorphicVariant (unspan $2) $3) }
+  | '#' Typeconstr                      { locatePattern $1 $2 (PatternType (unspan $2)) }
+  | LAZY SimplePattern                  { locatePattern $1 $2 (PatternLazy $2) }
+  | EXCEPTION AppliedPattern            { locatePattern $1 $2 (PatternException $2) }
 
 SimplePattern
-  : ValueName                           { PatternVariable $1 }
-  | '_'                                 { PatternWildcard }
-  | INT                                 { PatternConstant (ConstantInt $1) }
-  | '-' INT                             { PatternConstant (ConstantInt (negativeInt $2)) }
-  | DOUBLE                              { PatternConstant (ConstantDouble $1) }
-  | '-' DOUBLE                          { PatternConstant (ConstantDouble (negate $2)) }
-  | CHAR                                { PatternConstant (ConstantChar $1) }
-  | CHAR '..' CHAR                      { PatternRange $1 $3 }
-  | STRING                              { PatternConstant (ConstantString $1) }
-  | TRUE                                { PatternConstant (ConstantBool True) }
-  | FALSE                               { PatternConstant (ConstantBool False) }
-  | '(' ')'                             { PatternConstant ConstantUnit }
+  : ValueName                           { locatePattern $1 $1 (PatternVariable (unspan $1)) }
+  | '_'                                 { locatePattern $1 $1 PatternWildcard }
+  | INT                                 { locatePattern $1 $1 (PatternConstant (literalValue $1)) }
+  | '-' INT                             { locatePattern $1 $2 (PatternConstant (negativeLiteral $2)) }
+  | DOUBLE                              { locatePattern $1 $1 (PatternConstant (literalValue $1)) }
+  | '-' DOUBLE                          { locatePattern $1 $2 (PatternConstant (negativeLiteral $2)) }
+  | CHAR                                { locatePattern $1 $1 (PatternConstant (literalValue $1)) }
+  | CHAR '..' CHAR                      { locatePattern $1 $3 (PatternRange (charValue $1) (charValue $3)) }
+  | STRING                              { locatePattern $1 $1 (PatternConstant (literalValue $1)) }
+  | TRUE                                { locatePattern $1 $1 (PatternConstant (literalValue $1)) }
+  | FALSE                               { locatePattern $1 $1 (PatternConstant (literalValue $1)) }
+  | '(' ')'                             { locatePattern $1 $2 (PatternConstant ConstantUnit) }
   -- Prefer an argument when another pattern starts immediately after a
   -- constructor/tag (e.g. Some Some x), including in function parameters.
-  | Constr %shift                       { PatternConstant (ConstantVariant $1) }
-  | BACKTICK TagName %shift             { PatternConstant (ConstantPolymorphicVariant $2) }
-  | '(' Pattern ')'                     { $2 }
-  | '(' Pattern ':' TypeExpr ')'        { PatternAnnotated $2 $4 }
-  | '[' PatternElements ']'             { PatternList $2 }
-  | '[|' PatternElements '|]'           { PatternArray $2 }
-  | '{' RecordPatternFields '}'         { PatternRecord (fst $2) (snd $2) }
-  | ModulePath '.' '(' ')'              { PatternLocalOpen $1 (PatternConstant ConstantUnit) }
-  | ModulePath '.' '(' Pattern ')'      { PatternLocalOpen $1 $4 }
-  | ModulePath '.' '[' PatternElements ']'  { PatternLocalOpen $1 (PatternList $4) }
-  | ModulePath '.' '[|' PatternElements '|]' { PatternLocalOpen $1 (PatternArray $4) }
-  | ModulePath '.' '{' RecordPatternFields '}' { PatternLocalOpen $1 (PatternRecord (fst $4) (snd $4)) }
+  | Constr %shift                       { locatePattern $1 $1 (PatternConstant (ConstantVariant (unspan $1))) }
+  | BACKTICK TagName %shift             { locatePattern $1 $2 (PatternConstant (ConstantPolymorphicVariant (unspan $2))) }
+  | '(' Pattern ')'                     { locatePattern $1 $3 $2 }
+  | '(' Pattern ':' TypeExpr ')'        { locatePattern $1 $5 (PatternAnnotated $2 $4) }
+  | '[' PatternElements ']'             { locatePattern $1 $3 (PatternList $2) }
+  | '[|' PatternElements '|]'           { locatePattern $1 $3 (PatternArray $2) }
+  | '{' RecordPatternFields '}'         { locatePattern $1 $3 (PatternRecord (fst $2) (snd $2)) }
+  | ModulePath '.' '(' ')'              { localOpen $1 $3 $4 (PatternConstant ConstantUnit) }
+  | ModulePath '.' '(' Pattern ')'      { localOpen $1 $3 $5 $4 }
+  | ModulePath '.' '[' PatternElements ']'  { localOpen $1 $3 $5 (PatternList $4) }
+  | ModulePath '.' '[|' PatternElements '|]' { localOpen $1 $3 $5 (PatternArray $4) }
+  | ModulePath '.' '{' RecordPatternFields '}' { localOpen $1 $3 $5 (PatternRecord (fst $4) (snd $4)) }
 
 PatternElements
   : {- empty -}                         { [] }
@@ -445,10 +447,10 @@ RecordPatternTail
                                         { let (fields, open) = $3 in ($2 : fields, open) }
 
 RecordPatternField
-  : Field                               { PatternField $1 Nothing (PatternVariable (pathName $1)) }
-  | Field ':' TypeExpr                  { PatternField $1 (Just $3) (PatternVariable (pathName $1)) }
-  | Field '=' Pattern                   { PatternField $1 Nothing $3 }
-  | Field ':' TypeExpr '=' Pattern      { PatternField $1 (Just $3) $5 }
+  : Field                               { PatternField (unspan $1) Nothing (locatePattern $1 $1 (PatternVariable (pathName (unspan $1)))) }
+  | Field ':' TypeExpr                  { PatternField (unspan $1) (Just $3) (locatePattern $1 $1 (PatternVariable (pathName (unspan $1)))) }
+  | Field '=' Pattern                   { PatternField (unspan $1) Nothing $3 }
+  | Field ':' TypeExpr '=' Pattern      { PatternField (unspan $1) (Just $3) $5 }
 PolyTypeExpr
   : '}'             { TypeExprWildcard }
 
@@ -469,89 +471,89 @@ SeqExpr
   -- At the top level, `e; let ...` could either end the sequence and start a
   -- `let` definition or continue it with a `let ... in` expression. Like OCaml,
   -- we always continue the sequence (OCaml rejects `x; let y = 1`).
-  | Expr ';' %shift           { $1 }
-  | Expr ';' SeqExpr          { ExprSequence $1 $3 }
+  | Expr ';' %shift           { locateExpr $1 $2 $1 }
+  | Expr ';' SeqExpr          { locateExpr $1 $3 (ExprSequence $1 $3) }
 
 Expr
   : SimpleExpr                { $1 }
-  | ExprCommaList %prec BELOW_COMMA  { case reverse $1 of (a : b : rest) -> ExprTuple a b rest }
-  | Constr SimpleExpr %prec CONSTR_APPLICATION  { ExprNonconstantVariant $1 $2 }
-  | BACKTICK TagName SimpleExpr %prec CONSTR_APPLICATION  { ExprNonconstantPolymorphicVariant $2 $3 }
-  | ExprConsList %prec BELOW_COMMA                  { ExprCons $1 }
+  | ExprCommaList %prec BELOW_COMMA  { exprTuple $1 }
+  | Constr SimpleExpr %prec CONSTR_APPLICATION  { locateExpr $1 $2 (ExprNonconstantVariant (unspan $1) $2) }
+  | BACKTICK TagName SimpleExpr %prec CONSTR_APPLICATION  { locateExpr $1 $3 (ExprNonconstantPolymorphicVariant (unspan $2) $3) }
+  | ExprConsList %prec BELOW_COMMA                  { locateExpr (NonEmpty.head $1) (NonEmpty.last $1) (ExprCons $1) }
   -- function application
-  | AtomExpr many1(Argument)  { ExprFunctionApplication $1 $2 }
+  | AtomExpr many1(Argument)  { locateExpr $1 (last $2) (ExprFunctionApplication $1 (map unspan $2)) }
   -- unary minus and plus are named ~- and ~+ (and ~-. and ~+.) like in ocaml,
   -- so they can't be confused with the infix operators
-  | '+' Expr %prec NEGATE_OP    { ExprPrefix "~+" $2 }
-  | '+.' Expr %prec NEGATE_OP   { ExprPrefix "~+." $2 }
-  | '-' Expr %prec NEGATE_OP    { ExprPrefix "~-" $2 }
-  | '-.' Expr %prec NEGATE_OP  { ExprPrefix "~-." $2 }
+  | '+' Expr %prec NEGATE_OP    { locateExpr $1 $2 (ExprPrefix "~+" $2) }
+  | '+.' Expr %prec NEGATE_OP   { locateExpr $1 $2 (ExprPrefix "~+." $2) }
+  | '-' Expr %prec NEGATE_OP    { locateExpr $1 $2 (ExprPrefix "~-" $2) }
+  | '-.' Expr %prec NEGATE_OP  { locateExpr $1 $2 (ExprPrefix "~-." $2) }
   -- infix operators; need to list them all out to get precendence right
-  | Expr ':=' Expr                       { ExprInfix ":=" $1 $3 }
-  | Expr InfixOpOr Expr  %prec PREC_OR   { ExprInfix $2 $1 $3 }
-  | Expr InfixOpAnd Expr %prec PREC_AND  { ExprInfix $2 $1 $3 }
-  | Expr InfixOp0 Expr   %prec PREC_INFIX0  { ExprInfix $2 $1 $3 }
-  | Expr InfixOp1 Expr   %prec PREC_INFIX1  { ExprInfix $2 $1 $3 }
-  | Expr InfixOp2 Expr   %prec PREC_INFIX2  { ExprInfix $2 $1 $3 }
-  | Expr InfixOp3 Expr   %prec PREC_INFIX3  { ExprInfix $2 $1 $3 }
-  | Expr InfixOp4 Expr   %prec PREC_INFIX4  { ExprInfix $2 $1 $3 }
-  | Expr HASHOP Expr                     { ExprInfix $2 $1 $3 }
+  | Expr ':=' Expr                       { locateExpr $1 $3 (ExprInfix ":=" $1 $3) }
+  | Expr InfixOpOr Expr  %prec PREC_OR   { locateExpr $1 $3 (ExprInfix $2 $1 $3) }
+  | Expr InfixOpAnd Expr %prec PREC_AND  { locateExpr $1 $3 (ExprInfix $2 $1 $3) }
+  | Expr InfixOp0 Expr   %prec PREC_INFIX0  { locateExpr $1 $3 (ExprInfix $2 $1 $3) }
+  | Expr InfixOp1 Expr   %prec PREC_INFIX1  { locateExpr $1 $3 (ExprInfix $2 $1 $3) }
+  | Expr InfixOp2 Expr   %prec PREC_INFIX2  { locateExpr $1 $3 (ExprInfix $2 $1 $3) }
+  | Expr InfixOp3 Expr   %prec PREC_INFIX3  { locateExpr $1 $3 (ExprInfix $2 $1 $3) }
+  | Expr InfixOp4 Expr   %prec PREC_INFIX4  { locateExpr $1 $3 (ExprInfix $2 $1 $3) }
+  | Expr HASHOP Expr                     { locateExpr $1 $3 (ExprInfix $2 $1 $3) }
   -- assignments to records and arrays (the reads are in AtomExpr, so they can be arguments)
-  | AtomExpr '.' Field '<-' Expr    { ExprFieldAssignment $1 $3 $5 }
-  | AtomExpr '.' '(' SeqExpr ')' '<-' Expr    { ExprArrayAssignment $1 $4 $7 }
+  | AtomExpr '.' Field '<-' Expr    { locateExpr $1 $5 (ExprFieldAssignment $1 (unspan $3) $5) }
+  | AtomExpr '.' '(' SeqExpr ')' '<-' Expr    { locateExpr $1 $7 (ExprArrayAssignment $1 $4 $7) }
   -- no need for the string assignment since that's now deprecated and a syntax error
-  | IF SeqExpr THEN Expr              { ExprIf $2 $4 Nothing }
-  | IF SeqExpr THEN Expr ELSE Expr    { ExprIf $2 $4 (Just $6) }
-  | WHILE SeqExpr DO SeqExpr DONE     { ExprWhile $2 $4 }
-  | FOR ValueName '=' SeqExpr TO SeqExpr DO SeqExpr DONE { ExprFor $2 $4 $6 $8 True }
-  | FOR ValueName '=' SeqExpr DOWNTO SeqExpr DO SeqExpr DONE { ExprFor $2 $4 $6 $8 False }
-  | MATCH SeqExpr WITH opt('|') PatternMatching { ExprMatch $2 $5 }
-  | FUNCTION opt('|') PatternMatching { ExprFunction $3 }
-  | FUN many1(Parameter) opt(ReturnTypeAnnotation) '->' SeqExpr { ExprLambda $2 $3 $5 }
-  | TRY SeqExpr WITH opt('|') PatternMatching { ExprTry $2 $5 }
-  | LetProduction IN SeqExpr { let (isRec, bindings) = $1 in ExprLet isRec bindings $3 }
+  | IF SeqExpr THEN Expr              { locateExpr $1 $4 (ExprIf $2 $4 Nothing) }
+  | IF SeqExpr THEN Expr ELSE Expr    { locateExpr $1 $6 (ExprIf $2 $4 (Just $6)) }
+  | WHILE SeqExpr DO SeqExpr DONE     { locateExpr $1 $5 (ExprWhile $2 $4) }
+  | FOR ValueName '=' SeqExpr TO SeqExpr DO SeqExpr DONE { locateExpr $1 $9 (ExprFor (unspan $2) $4 $6 $8 True) }
+  | FOR ValueName '=' SeqExpr DOWNTO SeqExpr DO SeqExpr DONE { locateExpr $1 $9 (ExprFor (unspan $2) $4 $6 $8 False) }
+  | MATCH SeqExpr WITH opt('|') PatternMatching { locateExpr $1 $5 (ExprMatch $2 (unspan $5)) }
+  | FUNCTION opt('|') PatternMatching { locateExpr $1 $3 (ExprFunction (unspan $3)) }
+  | FUN many1(Parameter) opt(ReturnTypeAnnotation) '->' SeqExpr { locateExpr $1 $5 (ExprLambda $2 $3 $5) }
+  | TRY SeqExpr WITH opt('|') PatternMatching { locateExpr $1 $5 (ExprTry $2 (unspan $5)) }
+  | LetProduction IN SeqExpr { let (letToken, isRec, bindings) = $1 in locateExpr letToken $3 (ExprLet isRec bindings $3) }
 
 LetBinding
   : Pattern '=' SeqExpr { letBindingFromPattern $1 $3 }
-  | ValueName many1(Parameter) opt(AnnotatedTypeExpr) opt(AnnotatedTypeCoersionExpr) '=' SeqExpr { LetBindingTyped $1 $2 $3 $4 $6 }
+  | ValueName many1(Parameter) opt(AnnotatedTypeExpr) opt(AnnotatedTypeCoersionExpr) '=' SeqExpr { LetBindingTyped (unspan $1) $2 $3 $4 $6 }
   -- A bare name is already handled by Pattern. An unparameterized named
   -- binding takes this path only when a type constraint or coercion follows.
-  | ValueName AnnotatedTypeExpr opt(AnnotatedTypeCoersionExpr) '=' SeqExpr { LetBindingTyped $1 [] (Just $2) $3 $5 }
-  | ValueName AnnotatedTypeCoersionExpr '=' SeqExpr { LetBindingTyped $1 [] Nothing (Just $2) $4 }
+  | ValueName AnnotatedTypeExpr opt(AnnotatedTypeCoersionExpr) '=' SeqExpr { LetBindingTyped (unspan $1) [] (Just $2) $3 $5 }
+  | ValueName AnnotatedTypeCoersionExpr '=' SeqExpr { LetBindingTyped (unspan $1) [] Nothing (Just $2) $4 }
   -- TODO: use poly type expr here once that poly type expr's get implemented
   -- but since that would cause shift reduce conflicts, we should only use the 'a 'b ... branch
   -- of poly type expr
-  | ValueName ':' PolyTypeExpr '=' SeqExpr { LetBindingTyped $1 [] (Just $3) Nothing $5 }
+  | ValueName ':' PolyTypeExpr '=' SeqExpr { LetBindingTyped (unspan $1) [] (Just $3) Nothing $5 }
 
 LetBindingAnd
   : AND LetBinding { $2 }
 
-LetProduction : LET opt(REC) LetBinding many(LetBindingAnd) { ((isJust $2), ($3 : $4)) }
+LetProduction : LET opt(REC) LetBinding many(LetBindingAnd) { ($1, isJust $2, $3 : $4) }
 
 SimpleExpr
   : AtomExpr                  { $1 }
-  | Constr                    { ExprConstant (ConstantVariant $1) }
-  | BACKTICK TagName          { ExprConstant (ConstantPolymorphicVariant $2) }
+  | Constr                    { locateExpr $1 $1 (ExprConstant (ConstantVariant (unspan $1))) }
+  | BACKTICK TagName          { locateExpr $1 $2 (ExprConstant (ConstantPolymorphicVariant (unspan $2))) }
 
 AtomExpr
-  : LiteralConstant            { ExprConstant $1 }
+  : LiteralConstant            { locateExpr $1 $1 (ExprConstant (unspan $1)) }
   -- putting prefix here ensures that we get `(!f) x` from `!f x`
-  | PREFIX AtomExpr %prec PREC_PREFIX  { ExprPrefix $1 $2 }
-  | ValuePath                  { ExprPath $1 }
-  | '(' SeqExpr ')'            { $2 }
-  | BEGIN SeqExpr END          { $2 }
-  | '(' SeqExpr ':' TypeExpr ')'  { ExprAnnotated $2 $4 }
+  | PREFIX AtomExpr %prec PREC_PREFIX  { locateExpr $1 $2 (ExprPrefix (prefixText $1) $2) }
+  | ValuePath                  { locateExpr $1 $1 (ExprPath (unspan $1)) }
+  | '(' SeqExpr ')'            { locateExpr $1 $3 $2 }
+  | BEGIN SeqExpr END          { locateExpr $1 $3 $2 }
+  | '(' SeqExpr ':' TypeExpr ')'  { locateExpr $1 $5 (ExprAnnotated $2 $4) }
   -- accessors for records, arrays, and strings; these bind tighter than function
   -- application, so `f r.x a.(0)` is `f (r.x) (a.(0))`
-  | AtomExpr '.' Field                { ExprFieldAccess $1 $3 }
-  | AtomExpr '.' '(' SeqExpr ')'      { ExprArrayAccess $1 $4 }
-  | AtomExpr '.' '[' SeqExpr ']'      { ExprStringAccess $1 $4 }
-  | '[' ExprList ']'   { ExprCons (NonEmpty.appendList $2 [(ExprConstant ConstantList)]) }
-  | '[|' ExprList '|]' { ExprArray $2 }
-  | '{' ExprFieldList '}'  { ExprRecord Nothing $2 }
+  | AtomExpr '.' Field                { locateExpr $1 $3 (ExprFieldAccess $1 (unspan $3)) }
+  | AtomExpr '.' '(' SeqExpr ')'      { locateExpr $1 $5 (ExprArrayAccess $1 $4) }
+  | AtomExpr '.' '[' SeqExpr ']'      { locateExpr $1 $5 (ExprStringAccess $1 $4) }
+  | '[' ExprList ']'   { locateExpr $1 $3 (ExprCons (NonEmpty.appendList $2 [(ExprConstant ConstantList)])) }
+  | '[|' ExprList '|]' { locateExpr $1 $3 (ExprArray $2) }
+  | '{' ExprFieldList '}'  { locateExpr $1 $3 (ExprRecord Nothing $2) }
   -- since `=` is an infix operator, `{ x = e ... }` would be ambiguous with `{ (x = e) with ... }`
   -- so we put this rule here instead
-  | '{' SimpleExpr WITH ExprFieldList '}'  { ExprRecord (Just $2) $4 }
+  | '{' SimpleExpr WITH ExprFieldList '}'  { locateExpr $1 $5 (ExprRecord (Just $2) $4) }
 
 -- the resulting list is in reverse order of appearance in the tuple
 ExprCommaList
@@ -578,9 +580,9 @@ AnnotatedTypeCoersionExpr
   : ':>' TypeExpr { $2 }
 
 RecordField
-  : Field          { RecordField $1 Nothing (ExprPath $1) }
-  | Field AnnotatedTypeExpr { RecordField $1 (Just $2) (ExprPath $1) }
-  | Field opt(AnnotatedTypeExpr) '=' Expr { RecordField $1 $2 $4 }
+  : Field          { RecordField (unspan $1) Nothing (locateExpr $1 $1 (ExprPath (unspan $1))) }
+  | Field AnnotatedTypeExpr { RecordField (unspan $1) (Just $2) (locateExpr $1 $1 (ExprPath (unspan $1))) }
+  | Field opt(AnnotatedTypeExpr) '=' Expr { RecordField (unspan $1) $2 $4 }
 ExprFieldList
   : RecordField ';' ExprFieldList  { $1 : $3 }
   | RecordField ';'                 { [$1] } -- it's ok to have a trailing `;`
@@ -588,34 +590,34 @@ ExprFieldList
 
 -- LABEL/OPTLABEL already include the trailing `:` (`~x:`)
 Argument
-  : SimpleExpr           { UnlabeledArgument $1 }
-  | '~' LIDENT           { LabeledArgument $2 Nothing }
-  | LABEL SimpleExpr     { LabeledArgument $1 (Just $2) }
-  | '?' LIDENT           { OptionalArgument $2 Nothing }
-  | OPTLABEL SimpleExpr  { OptionalArgument $1 (Just $2) }
+  : SimpleExpr           { withSpan $1 (UnlabeledArgument $1) }
+  | '~' LIDENT           { spanning $1 $2 (LabeledArgument (identifierText $2) Nothing) }
+  | LABEL SimpleExpr     { spanning $1 $2 (LabeledArgument (labelText $1) (Just $2)) }
+  | '?' LIDENT           { spanning $1 $2 (OptionalArgument (identifierText $2) Nothing) }
+  | OPTLABEL SimpleExpr  { spanning $1 $2 (OptionalArgument (labelText $1) (Just $2)) }
 
 PatternMatching
-  : MatchCase %prec below_BAR      { [$1] }
-  | MatchCase '|' PatternMatching  { $1 : $3 }
+  : MatchCase %prec below_BAR      { fmap pure $1 }
+  | MatchCase '|' PatternMatching  { spanning $1 $3 (unspan $1 : unspan $3) }
 
 MatchCase
-  : Pattern '->' SeqExpr               { ($1, Nothing, $3) }
-  | Pattern WHEN SeqExpr '->' SeqExpr  { ($1, Just $3, $5) }
+  : Pattern '->' SeqExpr               { spanning $1 $3 ($1, Nothing, $3) }
+  | Pattern WHEN SeqExpr '->' SeqExpr  { spanning $1 $5 ($1, Just $3, $5) }
 
 
 ParameterExpr
  : '=' SeqExpr { $2 }
 Parameter
   : Pattern    { ParameterPattern $1}
-  | '~' LIDENT { ParameterLabel $2 Nothing Nothing }
-  | '~' '(' LIDENT ')' { ParameterLabel $3 Nothing Nothing }
-  | '~' '(' LIDENT ':' TypeExpr ')' { ParameterLabel $3 (Just $5) Nothing }
-  | LABEL Pattern { ParameterLabel $1 Nothing (Just $2) }
-  | '?' LIDENT  { ParameterOptional $2 Nothing Nothing }
-  | '?' '(' LIDENT opt(AnnotatedTypeExpr) opt(ParameterExpr) ')'  { ParameterOptional $3 $4 $5 }
-  | OPTLABEL Pattern { optionalPatternParameter $1 $2 }
-  | OPTLABEL '(' Pattern '=' SeqExpr ')' { ParameterOptionalPattern $1 $3 Nothing (Just $5) }
-  | OPTLABEL '(' Pattern ':' TypeExpr '=' SeqExpr ')' { ParameterOptionalPattern $1 $3 (Just $5) (Just $7) }
+  | '~' LIDENT { ParameterLabel (identifierText $2) Nothing Nothing }
+  | '~' '(' LIDENT ')' { ParameterLabel (identifierText $3) Nothing Nothing }
+  | '~' '(' LIDENT ':' TypeExpr ')' { ParameterLabel (identifierText $3) (Just $5) Nothing }
+  | LABEL Pattern { ParameterLabel (labelText $1) Nothing (Just $2) }
+  | '?' LIDENT  { ParameterOptional (identifierText $2) Nothing Nothing }
+  | '?' '(' LIDENT opt(AnnotatedTypeExpr) opt(ParameterExpr) ')'  { ParameterOptional (identifierText $3) $4 $5 }
+  | OPTLABEL Pattern { optionalPatternParameter (labelText $1) $2 }
+  | OPTLABEL '(' Pattern '=' SeqExpr ')' { ParameterOptionalPattern (labelText $1) $3 Nothing (Just $5) }
+  | OPTLABEL '(' Pattern ':' TypeExpr '=' SeqExpr ')' { ParameterOptionalPattern (labelText $1) $3 (Just $5) (Just $7) }
 
 
 -- 11.8 Types and Exception Definitions (https://ocaml.org/manual/5.3/typedecl.html)
@@ -629,7 +631,7 @@ TypeDefAnd
 
 TypeDef
   : TypeParams TypeconstrName TypeInformation
-      { let (eq, repr, cs) = $3 in TypeDef $1 $2 eq repr cs }
+      { let (eq, repr, cs) = $3 in TypeDef $1 (unspan $2) eq repr cs }
 
 TypeParams
   : {- empty -}                                  { [] }
@@ -640,7 +642,7 @@ CommaTypeParam
   : ',' TypeParam                                { $2 }
 
 TypeParam
-  : QUOTE LIDENT                                 { $2 }
+  : QUOTE LIDENT                                 { identifierText $2 }
 
 -- Have to spell out each combination here to avoid shift/reduce conflicts
 TypeInformation
@@ -686,7 +688,7 @@ FieldDecls
 
 -- TODO: once we have PolyTypeExprs, use those instead
 FieldDecl
-  : opt(MUTABLE) FieldName ':' TypeExpr          { FieldDecl (isJust $1) $2 $4 }
+  : opt(MUTABLE) FieldName ':' TypeExpr          { FieldDecl (isJust $1) (unspan $2) $4 }
 
 TypeConstraint
   : CONSTRAINT TypeExpr '=' TypeExpr             { TypeConstraint $2 $4 }
@@ -721,7 +723,7 @@ DefinitionOrExpr
 -- TODO: add the remaining definitions (let, external, exception, module, ...)
 Definition
   : TypeDefinition    { DefinitionType $1 }
-  | LetProduction     { let (isRec, bindings) = $1 in DefinitionLet isRec bindings }
+  | LetProduction     { let (_, isRec, bindings) = $1 in DefinitionLet isRec bindings }
 
 
 -- 11.12 Compilation Units (https://ocaml.org/manual/5.3/compunit.html)
@@ -736,6 +738,104 @@ UnitImplementation : opt(ModuleItems)         { UnitImplementation $1 }
 
 
 {
+
+-- Keep spans on grammar values that can form the boundary of an expression
+-- or pattern, such as a qualified name or the last argument of a call.
+data Spanned a = Spanned SourceSpan a
+  deriving (Functor)
+
+unspan :: Spanned a -> a
+unspan (Spanned _ value) = value
+
+class HasSpan a where
+  spanOf :: a -> SourceSpan
+
+instance HasSpan Token where
+  spanOf tok = SourceSpan (start_position tok) (end_position tok)
+
+instance HasSpan (Spanned a) where
+  spanOf (Spanned location _) = location
+
+-- Expressions and patterns used as boundaries are parser results. Synthetic
+-- nodes, such as the empty tail of a list, are only used as children.
+instance HasSpan Expr where
+  spanOf (ExprLocated location _) = location
+  spanOf _ = error "parser expression has no source span"
+
+instance HasSpan Pattern where
+  spanOf (PatternLocated location _) = location
+  spanOf _ = error "parser pattern has no source span"
+
+between :: (HasSpan a, HasSpan b) => a -> b -> SourceSpan
+between first lastValue = SourceSpan (spanStart (spanOf first)) (spanEnd (spanOf lastValue))
+
+withSpan :: HasSpan a => a -> b -> Spanned b
+withSpan boundary = Spanned (spanOf boundary)
+
+spanning :: (HasSpan a, HasSpan b) => a -> b -> c -> Spanned c
+spanning first lastValue = Spanned (between first lastValue)
+
+-- Parentheses, begin/end, and a trailing semicolon widen an existing node.
+locateExpr :: (HasSpan a, HasSpan b) => a -> b -> Expr -> Expr
+locateExpr first lastValue node =
+  ExprLocated (between first lastValue) $ case node of
+    ExprLocated _ inner -> inner
+    _ -> node
+
+patternNode :: Pattern -> Pattern
+patternNode (PatternLocated _ inner) = inner
+patternNode pat = pat
+
+locatePattern :: (HasSpan a, HasSpan b) => a -> b -> Pattern -> Pattern
+locatePattern first lastValue = PatternLocated (between first lastValue) . patternNode
+
+localOpen :: Spanned ModulePath -> Token -> Token -> Pattern -> Pattern
+localOpen path open close pat =
+  locatePattern path close (PatternLocalOpen (unspan path) (locatePattern open close pat))
+
+exprTuple :: [Expr] -> Expr
+exprTuple reversed = case reverse reversed of
+  first : second : rest ->
+    locateExpr first (last (second : rest)) (ExprTuple first second rest)
+  _ -> error "parser tuple has fewer than two elements"
+
+-- Happy passes the full token for these terminals so their locations survive
+-- alongside their payloads. The terminal patterns already check the token type.
+identifierText :: Token -> String
+identifierText tok = case token_type tok of
+  TokenLowercaseIdentifier name -> name
+  TokenCapitalizedIdentifier name -> name
+  _ -> error "expected identifier token"
+
+prefixText :: Token -> String
+prefixText Token { token_type = TokenPrefix op } = op
+prefixText _ = error "expected prefix operator token"
+
+labelText :: Token -> String
+labelText tok = case token_type tok of
+  TokenLabel name -> name
+  TokenOptionalLabel name -> name
+  _ -> error "expected label token"
+
+charValue :: Token -> Char
+charValue Token { token_type = TokenChar c } = c
+charValue _ = error "expected character token"
+
+literalValue :: Token -> Constant
+literalValue tok = case token_type tok of
+  TokenInt n -> ConstantInt n
+  TokenDouble n -> ConstantDouble n
+  TokenChar c -> ConstantChar c
+  TokenString str -> ConstantString str
+  TokenTrue -> ConstantBool True
+  TokenFalse -> ConstantBool False
+  _ -> error "expected literal token"
+
+negativeLiteral :: Token -> Constant
+negativeLiteral tok = case token_type tok of
+  TokenInt n -> ConstantInt (negativeInt n)
+  TokenDouble n -> ConstantDouble (negate n)
+  _ -> error "expected numeric literal token"
 
 type ParseResult a = Either [Token] a
 parseError :: [Token] -> ParseResult a
@@ -849,13 +949,15 @@ negativeInt n = n { Frontend.Tokens.value = negate (Frontend.Tokens.value n) }
 -- Preserve the named-binding AST for simple names while allowing the full
 -- pattern grammar to handle destructuring (including parenthesized patterns).
 letBindingFromPattern :: Pattern -> Expr -> LetBinding
-letBindingFromPattern (PatternVariable name) rhs = LetBindingTyped name [] Nothing Nothing rhs
-letBindingFromPattern pat rhs = LetBindingPattern pat rhs
+letBindingFromPattern pat rhs = case patternNode pat of
+  PatternVariable name -> LetBindingTyped name [] Nothing Nothing rhs
+  _ -> LetBindingPattern pat rhs
 
 -- The annotation on a parenthesized optional pattern belongs to the
 -- parameter, rather than becoming another PatternAnnotated node.
 optionalPatternParameter :: String -> Pattern -> Parameter
-optionalPatternParameter name (PatternAnnotated pat typ) = ParameterOptionalPattern name pat (Just typ) Nothing
-optionalPatternParameter name pat = ParameterOptionalPattern name pat Nothing Nothing
+optionalPatternParameter name pat = case patternNode pat of
+  PatternAnnotated inner typ -> ParameterOptionalPattern name inner (Just typ) Nothing
+  _ -> ParameterOptionalPattern name pat Nothing Nothing
 
 }
