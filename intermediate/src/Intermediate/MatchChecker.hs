@@ -107,7 +107,7 @@ checkExhaustiveness :: TProgram () -> Either String ExhaustiveTProgram
 checkExhaustiveness prog@(TProgram definitions) =
   case collectErrors $ map checkDefinition definitions of
     Right () -> return $ ExhaustiveTProgram prog
-    Left errs -> Left $ intercalate "\n" (map renderMatchError errs)
+    Left errs -> Left $ intercalate "\n\n" (map renderMatchError errs)
 
 checkDefinition :: TDefinition () -> Check
 checkDefinition (TDefinitionType _) = return ()
