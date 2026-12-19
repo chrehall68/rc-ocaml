@@ -4,7 +4,6 @@ module Backend.Jasmin.Value (emitConstant, emitObject, fieldIndex) where
 import Backend.Jasmin.Code
 import Backend.Jasmin.Emit
 import Control.Monad (when)
-import Control.Monad.State.Strict (lift)
 import Data.Char (ord)
 import Data.List (elemIndex)
 import Frontend.Ast (Path (..))
@@ -47,7 +46,7 @@ emitConstant constant = case constant of
   TConstInt (IntLiteral number Unspecified) -> do
     let n = toInteger number
     when (n < negate (2 ^ (62 :: Int)) || n >= 2 ^ (62 :: Int)) $
-      lift (Left ("Integer outside signed 63-bit range: " ++ show n))
+      liftEmitEither (Left ("Integer outside signed 63-bit range: " ++ show n))
     literal 2 (show n) -- we don't actually need the L part
   TConstInt _ -> reject "integer literals with an explicit size suffix"
   TConstDouble number
@@ -61,7 +60,7 @@ emitConstant constant = case constant of
     | otherwise -> reject "character literals outside the OCaml byte range"
   TConstString value -> do
     let (size, quoted) = jasminString value
-    when (size > 65535) $ lift (Left "String literal exceeds the JVM constant pool entry limit")
+    when (size > 65535) $ liftEmitEither (Left "String literal exceeds the JVM constant pool entry limit")
     literal 1 quoted
   TConstBool boolean ->
     pure (instruction 1 (if boolean then "iconst_1" else "iconst_0"))

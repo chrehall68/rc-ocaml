@@ -13,6 +13,11 @@ data SourceSpan = SourceSpan
   }
   deriving (Show, Eq, Data)
 
+renderSourceSpan :: SourceSpan -> String
+renderSourceSpan (SourceSpan (startLine, startCol) (endLine, endCol)) =
+  "line " ++ show startLine ++ ", column " ++ show startCol ++
+  " to line " ++ show endLine ++ ", column " ++ show endCol
+
 -- names (https://ocaml.org/manual/5.3/names.html)
 newtype ModulePath = ModulePath [String]
   deriving (Show, Eq, Data)

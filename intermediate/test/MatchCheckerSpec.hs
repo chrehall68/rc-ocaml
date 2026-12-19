@@ -39,6 +39,20 @@ guardNote = "some guarded clause may match"
 
 spec :: Spec
 spec = do
+  describe "source locations" $ do
+    it "reports the span of a multiline match" $
+      check "\n  match true with\n  | true -> ()"
+        `shouldBe` Left "Pattern matching not exhaustive.\n  At line 2, column 3 to line 3, column 15\n  Example of a value not matched: false"
+    it "reports a refutable let binding at its pattern" $
+      rejectedWith ["At line 1, column 5 to line 1, column 11", "not matched: None"] $
+        check "let Some x = Some 1"
+    it "reports a refutable function parameter at its pattern" $
+      rejectedWith ["At line 1, column 5 to line 1, column 9", "not matched: false"] $
+        check "fun true -> 1"
+    it "uses the function expression's span for a match introduced during lowering" $
+      rejectedWith ["At line 1, column 9 to line 1, column 27", "not matched: false"] $
+        check "let f = function true -> 1"
+
   describe "ints" $ do
     it "accepts a wildcard" $
       accepted $

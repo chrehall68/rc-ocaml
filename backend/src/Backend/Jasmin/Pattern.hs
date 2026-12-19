@@ -19,7 +19,7 @@ import Intermediate.TypedAst
 -- since parts of the value are kept in locals while they're being matched.
 bindPattern :: Maybe String -> Env -> TPattern -> Emit (Env, Code)
 bindPattern failure env pat = case pat of
-  TPLocated _ inner -> bindPattern failure env inner
+  TPLocated location inner -> emitAt (Just location) (bindPattern failure env inner)
   TPVariable ty name -> bindName env ty name
   TPWildcard _ -> pure (env, discarded)
   TPConstant constant -> case failure of

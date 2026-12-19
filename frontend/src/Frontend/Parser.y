@@ -853,11 +853,7 @@ renderParseError (tok : _) = renderTokenError tok
 
 renderTokenError :: Token -> String
 renderTokenError tok =
-  let (startLine, startCol) = start_position tok
-      (endLine, endCol) = end_position tok
-  in "Parse error on " ++ show (token_type tok) ++
-     " at line " ++ show startLine ++ ", column " ++ show startCol ++
-     " to line " ++ show endLine ++ ", column " ++ show endCol
+  "Parse error on " ++ show (token_type tok) ++ " at " ++ renderSourceSpan (spanOf tok)
 
 -- Preserve complete items before an error, then resume at a possible module
 -- item boundary. Delimiters prevent synchronization inside nested constructs.

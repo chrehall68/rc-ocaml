@@ -1,11 +1,12 @@
 module Intermediate.MatchChecker where
 
+import Control.Applicative ((<|>))
 import Data.Either (partitionEithers)
 import Data.Foldable (toList)
 import Data.List (find, intercalate, nub)
 import qualified Data.List.NonEmpty as NE
 import Data.Maybe (isJust, isNothing)
-import Frontend.Ast (Path (..))
+import Frontend.Ast (Path (..), SourceSpan, renderSourceSpan)
 import Frontend.Tokens (IntLiteral (..))
 import Intermediate.SymbolTable (ConstructorInfo (..), FieldInfo (..), Sibling (Sibling))
 import Intermediate.Type (Type (..), TypeVar)
@@ -31,7 +32,8 @@ data Witness
 data MatchError = MatchError
   { meExample :: Witness,
     -- whether the match had guarded cases (which we assume can fail)
-    meHasGuards :: Bool
+    meHasGuards :: Bool,
+    meSpan :: Maybe SourceSpan
   }
   deriving (Show, Eq)
 
@@ -81,9 +83,10 @@ escapeOCamlChar quote c
     pad n = replicate (3 - length n) '0' ++ n
 
 renderMatchError :: MatchError -> String
-renderMatchError (MatchError w hasGuards) =
-  "Pattern matching not exhaustive.\n"
-    ++ "  Example of a value not matched: "
+renderMatchError (MatchError w hasGuards location) =
+  "Pattern matching not exhaustive."
+    ++ maybe "" (("\n  At " ++) . renderSourceSpan) location
+    ++ "\n  Example of a value not matched: "
     ++ renderWitness w
     ++ (if hasGuards then "\n  (However, some guarded clause may match this value.)" else "")
 
@@ -109,47 +112,60 @@ checkExhaustiveness prog@(TProgram definitions) =
 checkDefinition :: TDefinition () -> Check
 checkDefinition (TDefinitionType _) = return ()
 checkDefinition (TDefinitionExpr expr) = checkExpr expr
-checkDefinition (TDefinitionLet _ bindings) = collectErrors $ map checkBinding bindings
+checkDefinition (TDefinitionLet _ bindings) = collectErrors $ map (checkBinding Nothing) bindings
 
 -- the pattern of a let binding must match every value, like a single-case match
-checkBinding :: TLetBinding () -> Check
-checkBinding (TLetBinding pat expr) =
-  collectErrors [checkCases (patternType pat) [TCase pat Nothing expr], checkExpr expr]
+checkBinding :: Maybe SourceSpan -> TLetBinding () -> Check
+checkBinding enclosing (TLetBinding pat expr) =
+  collectErrors
+    [ checkCases (patternSpan pat <|> enclosing) (patternType pat) [TCase pat Nothing expr],
+      checkExprAt enclosing expr
+    ]
 
 checkExpr :: TExpr () -> Check
-checkExpr expr = case expr of
-  TELocated _ inner -> checkExpr inner
+checkExpr = checkExprAt Nothing
+
+-- A match introduced during lowering (for example, by `function`) can
+-- report the location of the source expression that encloses it.
+checkExprAt :: Maybe SourceSpan -> TExpr () -> Check
+checkExprAt enclosing expr = case unlocatedExpr expr of
   TEConstant _ -> return ()
   TEVar _ _ -> return ()
-  TEBuiltin builtin -> collectErrors $ map checkExpr $ toList builtin
-  TEVariant _ _ inner -> checkExpr inner
-  TETuple e1 e2 rest -> collectErrors $ map checkExpr (e1 : e2 : rest)
-  TEArray _ exprs -> collectErrors $ map checkExpr $ NE.toList exprs
-  TERecord _ _ (Just source) rest -> collectErrors $ map checkExpr $ source : (map snd rest)
-  TERecord _ _ _ rest -> collectErrors $ map checkExpr $ map snd rest
-  TEApply _ fn arg -> collectErrors $ map checkExpr [fn, arg]
-  TEFieldAccess _ _ source _ -> checkExpr source
-  TEFieldAssignment _ source _ val -> collectErrors $ map checkExpr [source, val]
-  TEIf cond then_ else_ -> collectErrors $ map checkExpr [cond, then_, else_]
-  TEWhile cond body -> collectErrors $ map checkExpr [cond, body]
-  TEFor _ start end _ body -> collectErrors $ map checkExpr [start, end, body]
-  TESequence left right -> collectErrors $ map checkExpr [left, right]
-  TELet _ bindings body -> collectErrors $ checkExpr body : map checkBinding bindings
-  -- deliberately applying match and function last
+  TEBuiltin builtin -> checkAll (toList builtin)
+  TEVariant _ _ inner -> descend inner
+  TETuple e1 e2 rest -> checkAll (e1 : e2 : rest)
+  TEArray _ exprs -> checkAll (NE.toList exprs)
+  TERecord _ _ source fields -> checkAll (toList source ++ map snd fields)
+  TEApply _ fn arg -> checkAll [fn, arg]
+  TEFieldAccess _ _ source _ -> descend source
+  TEFieldAssignment _ source _ val -> checkAll [source, val]
+  TEIf cond then_ else_ -> checkAll [cond, then_, else_]
+  TEWhile cond body -> checkAll [cond, body]
+  TEFor _ start end _ body -> checkAll [start, end, body]
+  TESequence left right -> checkAll [left, right]
+  TELet _ bindings body -> collectErrors $ descend body : map (checkBinding location) bindings
   TEFunction _ parameter _ cases_ ->
     let allCases = NE.toList cases_
-     in collectErrors $ checkCases parameter allCases : map checkExpr (caseExprs allCases)
+     in collectErrors $ checkCases (singlePatternSpan cases_ <|> location) parameter allCases : map descend (caseExprs allCases)
   TEMatch matchedExpr cases_ ->
     let allCases = NE.toList cases_
-     in collectErrors $ checkCases (exprType matchedExpr) allCases : map checkExpr (matchedExpr : caseExprs allCases)
+        matchSpan = exprSpan expr <|> enclosing <|> singlePatternSpan cases_
+     in collectErrors $ checkCases matchSpan (exprType matchedExpr) allCases : map descend (matchedExpr : caseExprs allCases)
+  TELocated _ inner -> checkExprAt location inner
+  where
+    location = exprSpan expr <|> enclosing
+    descend = checkExprAt location
+    checkAll = collectErrors . map descend
+    singlePatternSpan (TCase pat _ _ NE.:| []) = patternSpan pat
+    singlePatternSpan _ = Nothing
 
 caseExprs :: [TCase ()] -> [TExpr ()]
 caseExprs = concatMap (\(TCase _ guard body) -> maybe id (:) guard [body])
 
 -- guarded cases never count towards exhaustiveness (like ocaml), but we
 -- remember that they exist so the error can mention them
-checkCases :: Type -> [TCase ()] -> Check
-checkCases matchedTp cases_ =
+checkCases :: Maybe SourceSpan -> Type -> [TCase ()] -> Check
+checkCases location matchedTp cases_ =
   let unguarded =
         concatMap
           ( \(TCase pat guard _) ->
@@ -161,7 +177,7 @@ checkCases matchedTp cases_ =
       hasGuards = length unguarded /= length cases_
    in case checkUsefulness [matchedTp] unguarded [TPWildcard matchedTp] of
         Nothing -> return ()
-        Just (w : []) -> Left [MatchError w hasGuards]
+        Just (w : []) -> Left [MatchError w hasGuards location]
         Just _ -> error "impossible"
 
 findUncoveredConstant :: [TPattern] -> [t] -> (t -> TPattern -> Bool) -> Maybe t

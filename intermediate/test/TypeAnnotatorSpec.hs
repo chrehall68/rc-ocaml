@@ -75,6 +75,17 @@ isLeft' _ = False
 
 spec :: Spec
 spec = do
+  describe "type error locations" $ do
+    it "reports the innermost expression when looking up an unbound name" $
+      infer "let r = if true then missing else 0"
+        `shouldSatisfy` failsWith "at line 1, column 22 to line 1, column 29"
+    it "reports an invalid match guard at the guard expression" $
+      infer "match true with | _ when 1 -> 0"
+        `shouldSatisfy` failsWith "Cannot unify types TInt and TBool at line 1, column 26 to line 1, column 27"
+    it "reports a binding annotation mismatch at the right-hand side" $
+      infer "let r : bool = 1"
+        `shouldSatisfy` failsWith "at line 1, column 16 to line 1, column 17"
+
   describe "type recovery" $ do
     it "rolls back type constraints from a failed top-level item" $ do
       let source = "let id x = x\nlet f = id id\nlet bad = (f 1, true + 1)\nlet good = f true"
