@@ -15,7 +15,18 @@ spec :: Spec
 spec = do
   describe "alexScanTokens" $ do
     it "wraps token types in tokens" $
-      Lexer.alexScanTokens "let x" `shouldBe` Right [Token TokenLet, Token (TokenLowercaseIdentifier "x")]
+      Lexer.alexScanTokens "let x" `shouldBe` Right [Token TokenLet (1, 1) (1, 4), Token (TokenLowercaseIdentifier "x") (1, 5) (1, 6)]
+    it "tracks multiline strings, tabs, and Unicode" $
+      Lexer.alexScanTokens "é\t\"a\nb\" {|x\ny|}"
+        `shouldBe` Right [Token (TokenLowercaseIdentifier "é") (1, 1) (1, 2),
+                          Token (TokenString "a\nb") (1, 9) (2, 3),
+                          Token (TokenString "x\ny") (2, 4) (3, 4)]
+    it "tracks invalid characters and unterminated constructs" $ do
+      let (_, tokens) = Lexer.alexScanTokensRecovering "x \\ y\n(* unfinished"
+      tokens `shouldBe` [Token (TokenLowercaseIdentifier "x") (1, 1) (1, 2),
+                         Token TokenInvalid (1, 3) (1, 4),
+                         Token (TokenLowercaseIdentifier "y") (1, 5) (1, 6),
+                         Token TokenInvalid (2, 1) (2, 14)]
     it "lexes the empty string" $ alexScanTokens "" `shouldBe` Right []
     it "skips whitespace" $ alexScanTokens " \n\t " `shouldBe` Right []
 

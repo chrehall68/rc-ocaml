@@ -50,127 +50,127 @@ import qualified Data.List.NonEmpty  as NonEmpty
 
 %token
       -- literals and identifiers
-      INT         { Token (TokenInt $$) }
-      DOUBLE      { Token (TokenDouble $$) }
-      CHAR        { Token (TokenChar $$) }
-      STRING      { Token (TokenString $$) }
-      LABEL       { Token (TokenLabel $$) }
-      OPTLABEL    { Token (TokenOptionalLabel $$) }
-      UIDENT      { Token (TokenCapitalizedIdentifier $$) }
-      LIDENT      { Token (TokenLowercaseIdentifier $$) }
-      INFIXOP0    { Token (TokenInfix0 $$) }
-      INFIXOP1    { Token (TokenInfix1 $$) }
-      INFIXOP2    { Token (TokenInfix2 $$) }
-      INFIXOP3    { Token (TokenInfix3 $$) }
-      INFIXOP4    { Token (TokenInfix4 $$) }
-      HASHOP      { Token (TokenHashOp $$) }
-      PREFIX      { Token (TokenPrefix $$) }
+      INT         { Token { token_type = TokenInt $$ } }
+      DOUBLE      { Token { token_type = TokenDouble $$ } }
+      CHAR        { Token { token_type = TokenChar $$ } }
+      STRING      { Token { token_type = TokenString $$ } }
+      LABEL       { Token { token_type = TokenLabel $$ } }
+      OPTLABEL    { Token { token_type = TokenOptionalLabel $$ } }
+      UIDENT      { Token { token_type = TokenCapitalizedIdentifier $$ } }
+      LIDENT      { Token { token_type = TokenLowercaseIdentifier $$ } }
+      INFIXOP0    { Token { token_type = TokenInfix0 $$ } }
+      INFIXOP1    { Token { token_type = TokenInfix1 $$ } }
+      INFIXOP2    { Token { token_type = TokenInfix2 $$ } }
+      INFIXOP3    { Token { token_type = TokenInfix3 $$ } }
+      INFIXOP4    { Token { token_type = TokenInfix4 $$ } }
+      HASHOP      { Token { token_type = TokenHashOp $$ } }
+      PREFIX      { Token { token_type = TokenPrefix $$ } }
 
       -- keywords
-      AND         { Token (TokenAnd) }
-      AS          { Token (TokenAs) }
-      ASR         { Token (TokenAsr) }
-      ASSERT      { Token (TokenAssert) }
-      BEGIN       { Token (TokenBegin) }
-      CLASS       { Token (TokenClass) }
-      CONSTRAINT  { Token (TokenConstraint) }
-      DO          { Token (TokenDo) }
-      DONE        { Token (TokenDone) }
-      DOWNTO      { Token (TokenDownto) }
-      ELSE        { Token (TokenElse) }
-      END         { Token (TokenEnd) }
-      EXCEPTION   { Token (TokenException) }
-      EXTERNAL    { Token (TokenExternal) }
-      FALSE       { Token (TokenFalse) }
-      FOR         { Token (TokenFor) }
-      FUN         { Token (TokenFun) }
-      FUNCTION    { Token (TokenFunction) }
-      FUNCTOR     { Token (TokenFunctor) }
-      IF          { Token (TokenIf) }
-      IN          { Token (TokenIn) }
-      INCLUDE     { Token (TokenInclude) }
-      INHERIT     { Token (TokenInherit) }
-      INITIALIZER { Token (TokenInitializer) }
-      LAND        { Token (TokenLand) }
-      LAZY        { Token (TokenLazy) }
-      LET         { Token (TokenLet) }
-      LOR         { Token (TokenLor) }
-      LSL         { Token (TokenLsl) }
-      LSR         { Token (TokenLsr) }
-      LXOR        { Token (TokenLxor) }
-      MATCH       { Token (TokenMatch) }
-      METHOD      { Token (TokenMethod) }
-      MOD         { Token (TokenMod) }
-      MODULE      { Token (TokenModule) }
-      MUTABLE     { Token (TokenMutable) }
-      NEW         { Token (TokenNew) }
-      NONREC      { Token (TokenNonrec) }
-      OBJECT      { Token (TokenObject) }
-      OF          { Token (TokenOf) }
-      OPEN        { Token (TokenOpen) }
-      OR          { Token (TokenOr) }
-      PRIVATE     { Token (TokenPrivate) }
-      REC         { Token (TokenRec) }
-      SIG         { Token (TokenSig) }
-      STRUCT      { Token (TokenStruct) }
-      THEN        { Token (TokenThen) }
-      TO          { Token (TokenTo) }
-      TRUE        { Token (TokenTrue) }
-      TRY         { Token (TokenTry) }
-      TYPE        { Token (TokenType) }
-      VAL         { Token (TokenVal) }
-      VIRTUAL     { Token (TokenVirtual) }
-      WHEN        { Token (TokenWhen) }
-      WHILE       { Token (TokenWhile) }
-      WITH        { Token (TokenWith) }
+      AND         { Token { token_type = TokenAnd } }
+      AS          { Token { token_type = TokenAs } }
+      ASR         { Token { token_type = TokenAsr } }
+      ASSERT      { Token { token_type = TokenAssert } }
+      BEGIN       { Token { token_type = TokenBegin } }
+      CLASS       { Token { token_type = TokenClass } }
+      CONSTRAINT  { Token { token_type = TokenConstraint } }
+      DO          { Token { token_type = TokenDo } }
+      DONE        { Token { token_type = TokenDone } }
+      DOWNTO      { Token { token_type = TokenDownto } }
+      ELSE        { Token { token_type = TokenElse } }
+      END         { Token { token_type = TokenEnd } }
+      EXCEPTION   { Token { token_type = TokenException } }
+      EXTERNAL    { Token { token_type = TokenExternal } }
+      FALSE       { Token { token_type = TokenFalse } }
+      FOR         { Token { token_type = TokenFor } }
+      FUN         { Token { token_type = TokenFun } }
+      FUNCTION    { Token { token_type = TokenFunction } }
+      FUNCTOR     { Token { token_type = TokenFunctor } }
+      IF          { Token { token_type = TokenIf } }
+      IN          { Token { token_type = TokenIn } }
+      INCLUDE     { Token { token_type = TokenInclude } }
+      INHERIT     { Token { token_type = TokenInherit } }
+      INITIALIZER { Token { token_type = TokenInitializer } }
+      LAND        { Token { token_type = TokenLand } }
+      LAZY        { Token { token_type = TokenLazy } }
+      LET         { Token { token_type = TokenLet } }
+      LOR         { Token { token_type = TokenLor } }
+      LSL         { Token { token_type = TokenLsl } }
+      LSR         { Token { token_type = TokenLsr } }
+      LXOR        { Token { token_type = TokenLxor } }
+      MATCH       { Token { token_type = TokenMatch } }
+      METHOD      { Token { token_type = TokenMethod } }
+      MOD         { Token { token_type = TokenMod } }
+      MODULE      { Token { token_type = TokenModule } }
+      MUTABLE     { Token { token_type = TokenMutable } }
+      NEW         { Token { token_type = TokenNew } }
+      NONREC      { Token { token_type = TokenNonrec } }
+      OBJECT      { Token { token_type = TokenObject } }
+      OF          { Token { token_type = TokenOf } }
+      OPEN        { Token { token_type = TokenOpen } }
+      OR          { Token { token_type = TokenOr } }
+      PRIVATE     { Token { token_type = TokenPrivate } }
+      REC         { Token { token_type = TokenRec } }
+      SIG         { Token { token_type = TokenSig } }
+      STRUCT      { Token { token_type = TokenStruct } }
+      THEN        { Token { token_type = TokenThen } }
+      TO          { Token { token_type = TokenTo } }
+      TRUE        { Token { token_type = TokenTrue } }
+      TRY         { Token { token_type = TokenTry } }
+      TYPE        { Token { token_type = TokenType } }
+      VAL         { Token { token_type = TokenVal } }
+      VIRTUAL     { Token { token_type = TokenVirtual } }
+      WHEN        { Token { token_type = TokenWhen } }
+      WHILE       { Token { token_type = TokenWhile } }
+      WITH        { Token { token_type = TokenWith } }
 
       -- keyword symbols
-      '!='        { Token (TokenPhysicalNE) }
-      '#'         { Token (TokenHash) }
-      '&'         { Token (TokenAmpersand) }
-      '&&'        { Token (TokenAmpersandAmpersand) }
-      QUOTE       { Token (TokenQuote) } -- single quote
-      '('         { Token (TokenLParen) }
-      ')'         { Token (TokenRParen) }
-      '*'         { Token (TokenStar) }
-      '+'         { Token (TokenPlus) }
-      '+.'        { Token (TokenPlusDot) }
-      ','         { Token (TokenComma) }
-      '-'         { Token (TokenMinus) }
-      '-.'        { Token (TokenMinusDot) }
-      '->'        { Token (TokenArrow) }
-      '.'         { Token (TokenDot) }
-      '..'        { Token (TokenDotDot) }
-      '.~'        { Token (TokenDotTilde) }
-      ':'         { Token (TokenColon) }
-      '::'        { Token (TokenColonColon) }
-      ':='        { Token (TokenColonEq) }
-      ':>'        { Token (TokenColonGt) }
-      ';'         { Token (TokenSemi) }
-      ';;'        { Token (TokenSemiSemi) }
-      '<'         { Token (TokenLt) }
-      '<-'        { Token (TokenLeftArrow) }
-      '='         { Token (TokenEq) }
-      '>'         { Token (TokenGt) }
-      '>]'        { Token (TokenGtRBracket) }
-      '>}'        { Token (TokenGtRBrace) }
-      '?'         { Token (TokenQuestion) }
-      '['         { Token (TokenLBracket) }
-      '[<'        { Token (TokenLBracketLt) }
-      '[>'        { Token (TokenLBracketGt) }
-      '[|'        { Token (TokenLBracketPipe) }
-      ']'         { Token (TokenRBracket) }
-      '_'         { Token (TokenUnderscore) }
-      BACKTICK    { Token (TokenBacktick) }
-      '{'         { Token (TokenLBrace) }
-      '{<'        { Token (TokenLBraceLt) }
-      '|'         { Token (TokenPipe) }
-      '|]'        { Token (TokenPipeRBracket) }
-      '||'        { Token (TokenPipePipe) }
-      '}'         { Token (TokenRBrace) }
-      '~'         { Token (TokenTilde) }
+      '!='        { Token { token_type = TokenPhysicalNE } }
+      '#'         { Token { token_type = TokenHash } }
+      '&'         { Token { token_type = TokenAmpersand } }
+      '&&'        { Token { token_type = TokenAmpersandAmpersand } }
+      QUOTE       { Token { token_type = TokenQuote } } -- single quote
+      '('         { Token { token_type = TokenLParen } }
+      ')'         { Token { token_type = TokenRParen } }
+      '*'         { Token { token_type = TokenStar } }
+      '+'         { Token { token_type = TokenPlus } }
+      '+.'        { Token { token_type = TokenPlusDot } }
+      ','         { Token { token_type = TokenComma } }
+      '-'         { Token { token_type = TokenMinus } }
+      '-.'        { Token { token_type = TokenMinusDot } }
+      '->'        { Token { token_type = TokenArrow } }
+      '.'         { Token { token_type = TokenDot } }
+      '..'        { Token { token_type = TokenDotDot } }
+      '.~'        { Token { token_type = TokenDotTilde } }
+      ':'         { Token { token_type = TokenColon } }
+      '::'        { Token { token_type = TokenColonColon } }
+      ':='        { Token { token_type = TokenColonEq } }
+      ':>'        { Token { token_type = TokenColonGt } }
+      ';'         { Token { token_type = TokenSemi } }
+      ';;'        { Token { token_type = TokenSemiSemi } }
+      '<'         { Token { token_type = TokenLt } }
+      '<-'        { Token { token_type = TokenLeftArrow } }
+      '='         { Token { token_type = TokenEq } }
+      '>'         { Token { token_type = TokenGt } }
+      '>]'        { Token { token_type = TokenGtRBracket } }
+      '>}'        { Token { token_type = TokenGtRBrace } }
+      '?'         { Token { token_type = TokenQuestion } }
+      '['         { Token { token_type = TokenLBracket } }
+      '[<'        { Token { token_type = TokenLBracketLt } }
+      '[>'        { Token { token_type = TokenLBracketGt } }
+      '[|'        { Token { token_type = TokenLBracketPipe } }
+      ']'         { Token { token_type = TokenRBracket } }
+      '_'         { Token { token_type = TokenUnderscore } }
+      BACKTICK    { Token { token_type = TokenBacktick } }
+      '{'         { Token { token_type = TokenLBrace } }
+      '{<'        { Token { token_type = TokenLBraceLt } }
+      '|'         { Token { token_type = TokenPipe } }
+      '|]'        { Token { token_type = TokenPipeRBracket } }
+      '||'        { Token { token_type = TokenPipePipe } }
+      '}'         { Token { token_type = TokenRBrace } }
+      '~'         { Token { token_type = TokenTilde } }
 
-      EOF         { Token (TokenEOF) }
+      EOF         { Token { token_type = TokenEOF } }
 
 %%
 
@@ -774,7 +774,7 @@ parseRecovering tokens =
               [] -> (0, [])
             next = [n | n <- boundaries, n > start, n >= errorIndex]
             diagnostic = case remaining of
-              Token TokenInvalid : _ -> []
+              Token { token_type = TokenInvalid } : _ -> []
               [] -> ["Parse error at end of input"]
               tok : _ -> ["Parse error on " ++ show (token_type tok)]
             (moreErrors, moreItems) = case next of
@@ -788,7 +788,7 @@ itemBoundaries :: [Token] -> [Int]
 itemBoundaries = go 0 0 Nothing
   where
     go _ _ _ [] = []
-    go index depth previous (Token tok : rest) =
+    go index depth previous (Token { token_type = tok } : rest) =
       let startsExpression = previous `elem` map Just
             [TokenEq, TokenArrow, TokenIn, TokenThen, TokenElse, TokenDo,
              TokenSemi, TokenComma, TokenPipe, TokenLeftArrow]

@@ -141,10 +141,11 @@ data TokenType
   | TokenEOF
   deriving (Show, Eq)
 
+-- Positions are 1-based (line, column); the end is exclusive. Tabs use Alex tab stops.
 data Token = Token
-  { token_type :: TokenType
-    -- start_position :: (Int, Int),
-    -- end_position :: (Int, Int)
+  { token_type :: TokenType,
+    start_position :: (Int, Int),
+    end_position :: (Int, Int)
   }
   deriving (Show, Eq)
 

@@ -203,14 +203,17 @@ tokens :-
 data DelimitedStringState = DelimitedStringState
   { delimitedReversed :: String
   , delimiter         :: String
+  , delimitedStart    :: (Int, Int)
   }
 
 data QuotedStringState = QuotedStringState
   { quotedReversed :: String
+  , quotedStart :: (Int, Int)
   }
 
 data CommentState = CommentState
   { commentDepth :: Integer
+  , commentStart :: (Int, Int)
   }
 
 data AlexUserState = AlexUserState
@@ -224,25 +227,33 @@ data AlexUserState = AlexUserState
 -- and easily combine those results
 -- we do this instead of alexError because alexError takes only a single string
 data InternalDriverResult = 
-  NormalDriverResult (Either String Token) -- either an error or a token
-  | EndOfInputDriverResult (Maybe String) -- maybe an error
+  NormalDriverResult (Either (String, Token) Token) -- either an error or a token
+  | EndOfInputDriverResult (Maybe (String, Token)) -- maybe an error
   deriving (Show, Eq)
 
-returnDriverResult :: TokenType -> Alex InternalDriverResult
-returnDriverResult = return . NormalDriverResult . Right . Token
+position :: AlexPosn -> (Int, Int)
+position (AlexPn _ line col) = (line, col)
 
-failDriverResult :: String -> Alex InternalDriverResult
-failDriverResult = return . NormalDriverResult . Left
+inputPosition :: AlexInput -> (Int, Int)
+inputPosition (pos, _, _, _) = position pos
+
+returnDriverResult :: (Int, Int) -> TokenType -> Alex InternalDriverResult
+returnDriverResult start kind = do
+  end <- inputPosition <$> alexGetInput
+  return $ NormalDriverResult $ Right $ Token kind start end
+
+failDriverResult :: String -> (Int, Int) -> (Int, Int) -> Alex InternalDriverResult
+failDriverResult err start end = return $ NormalDriverResult $ Left (err, Token TokenInvalid start end)
 
 alexInitUserState :: AlexUserState
 alexInitUserState = AlexUserState Nothing Nothing Nothing
 
 -- delimited strings
 enterDelimitedString :: AlexAction InternalDriverResult
-enterDelimitedString (_, _, _, s) len = do
+enterDelimitedString (pos, _, _, s) len = do
   userState <- alexGetUserState
   let delim = tail (take (len - 1) s)
-      state = Just (DelimitedStringState { delimitedReversed = "", delimiter = delim })
+      state = Just (DelimitedStringState { delimitedReversed = "", delimiter = delim, delimitedStart = position pos })
   alexSetUserState (userState { delimitedString = state })
   alexSetStartCode delimited
   scanToken
@@ -267,13 +278,13 @@ exitDelimitedString _ _ = do
   let stringState = fromJust (delimitedString userState)
   alexSetUserState (userState { delimitedString = Nothing })
   alexSetStartCode 0
-  returnDriverResult (TokenString (reverse (delimitedReversed stringState)))
+  returnDriverResult (delimitedStart stringState) (TokenString (reverse (delimitedReversed stringState)))
 
 -- quoted strings
 enterQuotedString :: AlexAction InternalDriverResult
-enterQuotedString _ _ = do
+enterQuotedString (pos, _, _, _) _ = do
   userState <- alexGetUserState
-  let state = Just (QuotedStringState { quotedReversed = "" })
+  let state = Just (QuotedStringState { quotedReversed = "", quotedStart = position pos })
   alexSetUserState (userState { quotedString = state })
   alexSetStartCode quoted
   scanToken
@@ -302,13 +313,13 @@ exitQuotedString _ _ = do
   let stringState = fromJust (quotedString userState)
   alexSetUserState (userState { quotedString = Nothing })
   alexSetStartCode 0
-  returnDriverResult (TokenString (reverse (quotedReversed stringState)))
+  returnDriverResult (quotedStart stringState) (TokenString (reverse (quotedReversed stringState)))
 
 -- comments
 enterComment :: AlexAction InternalDriverResult
-enterComment _ _ = do 
+enterComment (pos, _, _, _) _ = do 
   userState <- alexGetUserState
-  let state = Just (CommentState { commentDepth = 1 })
+  let state = Just (CommentState { commentDepth = 1, commentStart = position pos })
   alexSetUserState (userState { commentActive = state })
   alexSetStartCode comment
   scanToken
@@ -336,16 +347,18 @@ closeNestedComment _ _ = do
   scanToken
 
 regularToken :: (String -> TokenType) -> AlexAction InternalDriverResult
-regularToken f = \(_, _, _, s) len -> returnDriverResult $ f (take len s)
+regularToken f = \(pos, _, _, s) len -> returnDriverResult (position pos) $ f (take len s)
 
 
 alexEOF :: Alex InternalDriverResult
 alexEOF = do
   userState <- alexGetUserState
+  end <- inputPosition <$> alexGetInput
+  let eofError start err = Just (err, Token TokenInvalid start end)
   case (delimitedString userState, quotedString userState, commentActive userState) of
-    (Just _, _, _)        -> return $ EndOfInputDriverResult $ Just $ "unterminated string literal; did not find matching |" ++ delimiter (fromJust (delimitedString userState)) ++ "}"
-    (_, Just _, _)        -> return $ EndOfInputDriverResult $ Just $ "unterminated string literal; no matching closing quote found"
-    (_, _, Just _)        -> return $ EndOfInputDriverResult $ Just $ "unterminated comment; no matching closing comment found"
+    (Just st, _, _)       -> return $ EndOfInputDriverResult $ eofError (delimitedStart st) $ "unterminated string literal; did not find matching |" ++ delimiter (fromJust (delimitedString userState)) ++ "}"
+    (_, Just st, _)       -> return $ EndOfInputDriverResult $ eofError (quotedStart st) $ "unterminated string literal; no matching closing quote found"
+    (_, _, Just st)       -> return $ EndOfInputDriverResult $ eofError (commentStart st) $ "unterminated comment; no matching closing comment found"
     (Nothing, Nothing, Nothing) -> return $ EndOfInputDriverResult Nothing
 
 -- advance past exactly one character
@@ -367,7 +380,7 @@ scanToken = do
       let ((AlexPn _ line col), _, _, input) = inp  
       let errorChar = head input
       alexSetInput (skipChar inp)  -- advance past the error character
-      failDriverResult $ "Unexpected token " ++ [ errorChar ] ++ " at line " ++ show line ++ ", column " ++ show col
+      failDriverResult ("Unexpected token " ++ [ errorChar ] ++ " at line " ++ show line ++ ", column " ++ show col) (inputPosition inp) (inputPosition (skipChar inp))
     AlexSkip inp' _ -> alexSetInput inp' >> scanToken
     AlexToken inp' len action -> do
       alexSetInput inp'
@@ -391,11 +404,11 @@ alexScanTokensRecovering source =
           NormalDriverResult v -> do
             (errors, tokens) <- loop
             case v of
-              Left err -> return (err : errors, Token TokenInvalid : tokens)
+              Left (err, invalid) -> return (err : errors, invalid : tokens)
               Right t  -> return (errors, t : tokens)
           EndOfInputDriverResult v -> 
             case v of
-              Just err -> return ([err], [Token TokenInvalid])
+              Just (err, invalid) -> return ([err], [invalid])
               Nothing  -> return ([], [])
   in case runAlex source loop of
     Left _ -> error "unreachable"
